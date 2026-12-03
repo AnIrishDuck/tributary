@@ -6,6 +6,7 @@ import { logger } from './logger.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { PGlite } from '@electric-sql/pglite';
 
 const AUTH_DIR = path.join(os.homedir(), '.tributary');
 const AUTH_FILE = path.join(AUTH_DIR, 'auth.json');
@@ -117,4 +118,58 @@ export async function createCliServer(): Promise<Server> {
     server.setWriteAuthToken(authToken);
   }
   return server;
+}
+
+/** Postgres major version embedded in the PGlite release this package uses. */
+export const PGLITE_POSTGRES_MAJOR = '19';
+
+/**
+ * Thrown when a local database directory was written by a different Postgres
+ * major version than the one PGlite embeds. Postgres cannot open such a
+ * directory, and PGlite has no pg_upgrade.
+ */
+export class IncompatibleDataDirectoryError extends Error {
+  constructor(
+    public readonly dbPath: string,
+    public readonly foundVersion: string,
+  ) {
+    super(
+      `The local database at ${dbPath} was created by Postgres ${foundVersion}, ` +
+        `but this version of the tools runs Postgres ${PGLITE_POSTGRES_MAJOR} and cannot open it.\n` +
+        `The local database is a cache of data stored on the server. To continue, move the ` +
+        `directory aside (do not delete it until you have confirmed your data is back), ` +
+        `then log in again and sync:\n` +
+        `  mv ${dbPath} ${dbPath}.pg${foundVersion}`,
+    );
+    this.name = 'IncompatibleDataDirectoryError';
+  }
+}
+
+/**
+ * Throw IncompatibleDataDirectoryError if dbPath holds a data directory from a
+ * different Postgres major version. A missing or empty directory is fine.
+ */
+export function assertCompatibleDataDirectory(dbPath: string): void {
+  let found: string;
+  try {
+    found = fs.readFileSync(path.join(dbPath, 'PG_VERSION'), 'utf8').trim();
+  } catch {
+    return;
+  }
+  if (found !== PGLITE_POSTGRES_MAJOR) {
+    throw new IncompatibleDataDirectoryError(dbPath, found);
+  }
+}
+
+/**
+ * Open (creating if necessary) an on-disk PGlite database for a CLI tool,
+ * refusing early, with instructions, when the directory cannot be opened by
+ * this Postgres version.
+ */
+export async function openCliDatabase(dbPath: string): Promise<PGlite> {
+  assertCompatibleDataDirectory(dbPath);
+  fs.mkdirSync(dbPath, { recursive: true });
+  const db = new PGlite(dbPath);
+  await db.waitReady;
+  return db;
 }

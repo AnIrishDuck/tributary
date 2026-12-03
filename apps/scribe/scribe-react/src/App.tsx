@@ -7,7 +7,7 @@ import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deri
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { getPGlite, closePGlite, wipeDatabase } from './db/persistence'
+import { getPGlite, closePGlite, wipeDatabase, deleteLegacyDatabases } from './db/persistence'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
@@ -51,26 +51,26 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
       server.setWriteAuthToken(session.access_token)
     }
 
-    // Migrate: delete the legacy shared database if it exists.
-    // Data is a local cache and can be re-synced from the server.
-    if (session?.user?.id && typeof indexedDB !== 'undefined' && indexedDB.databases) {
-      const dbs = await indexedDB.databases()
-      const legacyPgliteName = `/pglite/${CONFIG.DB_NAME}`
-      if (dbs.some(db => db.name === CONFIG.DB_NAME || db.name === legacyPgliteName)) {
-        try {
-          await wipeDatabase(CONFIG.DB_NAME)
-        } catch (err) {
-          console.warn('[createTributaryClient] failed to clean up legacy DB:', err)
-        }
-      }
-    }
-
-    // Use a separate per-account IndexedDB database for encrypted storage so
-    // the two formats never collide, and per-account wipes can target only
-    // the relevant database.
+    // Use a separate per-account database for encrypted storage so the two
+    // formats never collide, and per-account wipes can target only the
+    // relevant database.
     const baseDbName = accountDbName(session)
     const dbName = encryptionKey ? `${baseDbName}-encrypted` : baseDbName
-    const pglite = getPGlite(dbName, encryptionKey)
+    const pglite = await getPGlite(dbName, encryptionKey)
+
+    // Storage moved from IDBFS (Postgres 17 data directories) to tomefs
+    // (Postgres 19), under new IndexedDB names. The previous per-account
+    // databases cannot be opened by this version but are deliberately left
+    // in place: they are only removed by an explicit wipe, or by calling
+    // deleteLegacyDatabases once the migration is known to be safe.
+    //
+    // The shared pre-account database is still cleaned up for signed-in
+    // users, as it was before this change.
+    if (session?.user?.id && baseDbName !== CONFIG.DB_NAME) {
+      deleteLegacyDatabases([CONFIG.DB_NAME]).catch((err) => {
+        console.warn('[createTributaryClient] failed to clean up legacy DB:', err)
+      })
+    }
 
     return { client: new TributaryClient({ server, db: pglite }), server }
   })()

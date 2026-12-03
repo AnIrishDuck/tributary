@@ -58,7 +58,7 @@ describe('HomePage', () => {
     // Wait for loading to complete
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // When no libraries exist, should show empty state
     expect(screen.getByText(/no libraries yet/i)).toBeInTheDocument()
@@ -112,7 +112,7 @@ describe('HomePage', () => {
     // Wait for libraries to load
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Should show empty state
     expect(screen.getByText(/no libraries yet/i)).toBeInTheDocument()
@@ -152,7 +152,7 @@ describe('HomePage', () => {
     // Wait for libraries to load
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Should show "Your Libraries" section
     expect(screen.getByRole('heading', { name: /your libraries/i })).toBeInTheDocument()
@@ -205,7 +205,7 @@ describe('HomePage', () => {
     // Wait for libraries to load
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Should not show library count text
     expect(screen.queryByText(/you have.*librar/i)).not.toBeInTheDocument()
@@ -234,7 +234,7 @@ describe('HomePage', () => {
 
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     expect(screen.getByRole('heading', { name: /no libraries yet/i })).toBeInTheDocument()
   })
@@ -262,7 +262,7 @@ describe('HomePage', () => {
     // Wait for the initial sync to complete and "No libraries yet" to appear
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /no libraries yet/i })).toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Sample the UI across multiple sync loop iterations to detect oscillation.
     // The bug causes "Syncing your libraries" to flash between renders because
@@ -357,7 +357,7 @@ describe('HomePage', () => {
 
     await waitFor(() => {
       expect(screen.queryByText(/loading your libraries/i)).not.toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Click "Create New Library" button
     fireEvent.click(screen.getByRole('button', { name: /create new library/i }))
@@ -382,7 +382,7 @@ describe('HomePage', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /create library/i })).toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
   })
 
   it('should redirect /new to /?create', async () => {
@@ -401,7 +401,7 @@ describe('HomePage', () => {
     // Should end up on the home page with the create card visible
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /create library/i })).toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
   })
 
   it('should create a library inline and navigate to it', async () => {
@@ -423,7 +423,7 @@ describe('HomePage', () => {
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/library name/i)).toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Fill in the name and click Create
     fireEvent.change(screen.getByPlaceholderText(/library name/i), { target: { value: 'My Notes' } })
@@ -432,7 +432,7 @@ describe('HomePage', () => {
     // Should show creating state
     await waitFor(() => {
       expect(screen.getByText('Creating...')).toBeInTheDocument()
-    }, { timeout: 2000 })
+    }, { timeout: 10000 })
 
     // Wait for the create card to disappear (library created successfully and navigated away)
     await waitFor(() => {

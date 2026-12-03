@@ -3,3 +3,4 @@
 **/tsconfig.tsbuildinfo
 .env.local
 .env*.local
+**/dist-browser-test/**

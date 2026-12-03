@@ -16,7 +16,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@electric-sql/pglite": "^0.3.11",
+    "@electric-sql/pglite": "^0.6.1",
     "commander": "^14.0.1",
     "fs-extra": "^11.3.2",
     "tributary-client": "*",

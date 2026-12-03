@@ -5,7 +5,7 @@
  * This is a standalone implementation that doesn't rely on the complex dependency tree
  */
 
-import { PGlite } from '@electric-sql/pglite';
+import { openCliDatabase } from 'tributary-client/cli';
 import fs from 'fs';
 import path from 'path';
 
@@ -29,7 +29,7 @@ async function listBlocks(directory, options = {}) {
   
   try {
     // Create PGlite instance
-    const pglite = new PGlite(pglitePath);
+    const pglite = await openCliDatabase(pglitePath);
     
     // Connect to the database
     await pglite.exec('SELECT 1'); // Simple test connection

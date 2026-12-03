@@ -1,6 +1,6 @@
 import { TributaryClient, TributaryServer } from 'tributary-client';
-import { createCliServer, getCliAuthToken } from 'tributary-client/dist/cliUtils.js';
-import { PGlite } from '@electric-sql/pglite';
+import { createCliServer, getCliAuthToken, openCliDatabase } from 'tributary-client/dist/cliUtils.js';
+import type { PGlite } from '@electric-sql/pglite';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs-extra';
@@ -14,9 +14,7 @@ export async function getClient(options: { db?: string }): Promise<{
   server: Server;
 }> {
   const dbPath = options.db || DEFAULT_DB_DIR;
-  await fs.mkdirp(dbPath);
-
-  const pglite = new PGlite(dbPath);
+  const pglite = await openCliDatabase(dbPath);
   const server = await createCliServer();
   const client = new TributaryClient({ server, db: pglite as any });
 

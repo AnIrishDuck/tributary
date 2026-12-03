@@ -1,112 +1,176 @@
 /**
- * End-to-end validation that EncryptedIdbFs actually hides data at rest.
+ * End-to-end validation that encrypted tomefs storage hides data at rest.
  *
- * Strategy:
- *   1. Create two PGlite instances — one plain, one encrypted via EncryptedIdbFs.
- *   2. Insert a known "canary" phrase into a table in each.
- *   3. Dump every raw binary value from the corresponding IndexedDB database.
- *   4. Assert the canary IS present in the unencrypted dump
- *      and IS NOT present in the encrypted dump.
+ * A real PGlite database is written through tomefs into (fake) IndexedDB,
+ * then every byte IndexedDB holds is inspected.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import { PGlite } from '@electric-sql/pglite'
 import nacl from 'tweetnacl'
-import { EncryptedIdbFs } from '../src/encryptedIdbFs'
+import {
+  createPreloadedPGliteFs,
+  crashSafeStartParams,
+  storageDatabaseName,
+  StorageKeyError,
+} from '../src/index'
+import {
+  dumpIndexedDB,
+  dumpIndexedDBBytes,
+  digestIndexedDB,
+  anyContains,
+  putRaw,
+  deleteAllDatabases,
+} from './idbTestUtils'
 
-// A distinctive string we can search for in raw bytes.
+afterEach(deleteAllDatabases)
+
+// Distinctive strings we can search for in raw bytes.
 const CANARY = 'CANARY_PHRASE_e8f2a9b7c3d1'
+const TABLE_CANARY = 'canary_table_5b1e77'
 
-/**
- * Collect all binary `contents` fields from every record in an IndexedDB
- * database. PGlite's IdbFs stores Emscripten filesystem entries as objects
- * with a `contents: Uint8Array` property — this grabs them all.
- */
-function dumpIndexedDBBinary(dbName: string): Promise<Uint8Array[]> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(dbName)
-    req.onerror = () => reject(req.error)
-    req.onsuccess = () => {
-      const db = req.result
-      const chunks: Uint8Array[] = []
-      const storeNames = Array.from(db.objectStoreNames)
-      if (storeNames.length === 0) {
-        db.close()
-        resolve([])
-        return
-      }
-      const tx = db.transaction(storeNames, 'readonly')
-      let pending = storeNames.length
-      for (const storeName of storeNames) {
-        const store = tx.objectStore(storeName)
-        const cursor = store.openCursor()
-        cursor.onsuccess = function () {
-          const c = cursor.result
-          if (c) {
-            const val = c.value
-            if (val?.contents instanceof Uint8Array && val.contents.length > 0) {
-              chunks.push(val.contents)
-            }
-            c.continue()
-          } else {
-            pending--
-            if (pending === 0) {
-              db.close()
-              resolve(chunks)
-            }
-          }
-        }
-        cursor.onerror = () => {
-          pending--
-          if (pending === 0) {
-            db.close()
-            resolve(chunks)
-          }
-        }
-      }
-    }
-  })
-}
+let counter = 0
+const uniqueName = (label: string) => `at-rest-${label}-${process.pid}-${counter++}`
 
-/** Check whether `haystack` contains the UTF-8 encoded `needle`. */
-function containsString(haystack: Uint8Array, needle: string): boolean {
-  const encoded = new TextEncoder().encode(needle)
-  outer: for (let i = 0; i <= haystack.length - encoded.length; i++) {
-    for (let j = 0; j < encoded.length; j++) {
-      if (haystack[i + j] !== encoded[j]) continue outer
-    }
-    return true
+async function openDb(dbName: string, encryptionKey?: Uint8Array) {
+  const storage = await createPreloadedPGliteFs({ dbName, encryptionKey })
+  const db = new PGlite({ fs: storage.fs, startParams: crashSafeStartParams() })
+  await db.waitReady
+  return {
+    db,
+    async close() {
+      await db.close()
+      storage.dispose()
+    },
   }
-  return false
 }
 
-function anyContainsString(chunks: Uint8Array[], needle: string): boolean {
-  return chunks.some(chunk => containsString(chunk, needle))
+async function writeCanary(db: PGlite) {
+  await db.exec(`CREATE TABLE ${TABLE_CANARY} (id SERIAL PRIMARY KEY, body TEXT)`)
+  await db.query(`INSERT INTO ${TABLE_CANARY} (body) VALUES ($1)`, [CANARY])
 }
 
 describe('encryption at rest: canary phrase visibility', () => {
   it('canary is visible in raw IndexedDB without encryption', async () => {
-    const db = new PGlite({ dataDir: 'idb://test-canary-plain' })
-    await db.exec(`CREATE TABLE IF NOT EXISTS notes (id SERIAL PRIMARY KEY, body TEXT)`)
-    await db.exec(`INSERT INTO notes (body) VALUES ('${CANARY}')`)
-    await db.close()
+    const name = uniqueName('plain')
+    const { db, close } = await openDb(name)
+    await writeCanary(db)
+    await close()
 
-    const chunks = await dumpIndexedDBBinary('/pglite/test-canary-plain')
+    const chunks = await dumpIndexedDBBytes(storageDatabaseName(name))
     expect(chunks.length).toBeGreaterThan(0)
-    expect(anyContainsString(chunks, CANARY)).toBe(true)
+    // Proves the scan would find the canary if it were stored in the clear.
+    expect(anyContains(chunks, CANARY)).toBe(true)
+    expect(anyContains(chunks, TABLE_CANARY)).toBe(true)
   }, 60_000)
 
   it('canary is NOT visible in raw IndexedDB with encryption', async () => {
-    const key = nacl.randomBytes(nacl.secretbox.keyLength)
-    const db = new PGlite({
-      fs: new EncryptedIdbFs('test-canary-encrypted', key) as any,
-    })
-    await db.exec(`CREATE TABLE IF NOT EXISTS notes (id SERIAL PRIMARY KEY, body TEXT)`)
-    await db.exec(`INSERT INTO notes (body) VALUES ('${CANARY}')`)
-    await db.close()
+    const name = uniqueName('encrypted')
+    const { db, close } = await openDb(name, nacl.randomBytes(32))
+    await writeCanary(db)
+    await close()
 
-    const chunks = await dumpIndexedDBBinary('/pglite/test-canary-encrypted')
+    const chunks = await dumpIndexedDBBytes(storageDatabaseName(name))
     expect(chunks.length).toBeGreaterThan(0)
-    expect(anyContainsString(chunks, CANARY)).toBe(false)
+    // Row data, and catalog data (the table name lives in pg_class).
+    expect(anyContains(chunks, CANARY)).toBe(false)
+    expect(anyContains(chunks, TABLE_CANARY)).toBe(false)
+  }, 60_000)
+
+  it('canary stays hidden without a clean close (WAL and evicted pages)', async () => {
+    const name = uniqueName('encrypted-noclose')
+    const storage = await createPreloadedPGliteFs({
+      dbName: name,
+      encryptionKey: nacl.randomBytes(32),
+      maxPages: 32,
+    })
+    const db = new PGlite({ fs: storage.fs, startParams: crashSafeStartParams() })
+    await writeCanary(db)
+    await db.query(
+      `INSERT INTO ${TABLE_CANARY} (body) SELECT $1 || g FROM generate_series(1, 3000) g`,
+      [CANARY]
+    )
+    // No close(): inspect what the per-query syncs left behind.
+    const chunks = await dumpIndexedDBBytes(storageDatabaseName(name))
+    expect(chunks.length).toBeGreaterThan(100)
+    expect(anyContains(chunks, CANARY)).toBe(false)
+    await db.close()
+    storage.dispose()
+  }, 60_000)
+
+  it('every stored page is ciphertext of the expected size', async () => {
+    const name = uniqueName('encrypted-sizes')
+    const { db, close } = await openDb(name, nacl.randomBytes(32))
+    await writeCanary(db)
+    await close()
+
+    const records = await dumpIndexedDB(storageDatabaseName(name))
+    const pages = records.filter((r) => Array.isArray(r.key))
+    expect(pages.length).toBeGreaterThan(100)
+    for (const record of pages) {
+      const bytes = new Uint8Array(record.value as ArrayBuffer)
+      // nonce (24) + tag (16) + page index (4) + page; the key-check page is shorter.
+      expect([8192 + 44, 20 + 44]).toContain(bytes.length)
+    }
+  }, 60_000)
+})
+
+describe('encryption at rest: keys and tampering', () => {
+  it('data written with a key is readable after reopening with the same key', async () => {
+    const name = uniqueName('reopen')
+    const key = nacl.randomBytes(32)
+    const first = await openDb(name, key)
+    await writeCanary(first.db)
+    await first.close()
+
+    const second = await openDb(name, key)
+    const result = await second.db.query<{ body: string }>(`SELECT body FROM ${TABLE_CANARY}`)
+    expect(result.rows).toEqual([{ body: CANARY }])
+    await second.close()
+  }, 60_000)
+
+  it('opening with the wrong key fails with StorageKeyError and changes nothing', async () => {
+    const name = uniqueName('wrong-key')
+    const key = nacl.randomBytes(32)
+    const first = await openDb(name, key)
+    await writeCanary(first.db)
+    await first.close()
+
+    const before = await digestIndexedDB(storageDatabaseName(name))
+    await expect(openDb(name, nacl.randomBytes(32))).rejects.toBeInstanceOf(StorageKeyError)
+    expect(await digestIndexedDB(storageDatabaseName(name))).toBe(before)
+
+    const again = await openDb(name, key)
+    expect((await again.db.query(`SELECT count(*)::int AS n FROM ${TABLE_CANARY}`)).rows).toEqual([{ n: 1 }])
+    await again.close()
+  }, 60_000)
+
+  it('opening unencrypted storage with a key fails instead of corrupting it', async () => {
+    const name = uniqueName('plain-then-key')
+    const first = await openDb(name)
+    await writeCanary(first.db)
+    await first.close()
+
+    await expect(openDb(name, nacl.randomBytes(32))).rejects.toBeInstanceOf(StorageKeyError)
+
+    const again = await openDb(name)
+    expect((await again.db.query(`SELECT count(*)::int AS n FROM ${TABLE_CANARY}`)).rows).toEqual([{ n: 1 }])
+    await again.close()
+  }, 60_000)
+
+  it('a corrupted stored page is detected when the database is opened', async () => {
+    const name = uniqueName('tamper')
+    const key = nacl.randomBytes(32)
+    const first = await openDb(name, key)
+    await writeCanary(first.db)
+    await first.close()
+
+    const records = await dumpIndexedDB(storageDatabaseName(name))
+    const victim = records.find((r) => Array.isArray(r.key) && String((r.key as unknown[])[0]).includes('/base/'))!
+    const bytes = new Uint8Array(victim.value as ArrayBuffer).slice()
+    bytes[bytes.length >> 1] ^= 0xff
+    await putRaw(storageDatabaseName(name), victim.store, victim.key, bytes)
+
+    await expect(openDb(name, key)).rejects.toThrow(/failed authentication/)
   }, 60_000)
 })

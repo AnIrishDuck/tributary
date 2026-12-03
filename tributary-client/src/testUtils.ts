@@ -23,31 +23,91 @@ export function createTestServer(): Server {
   }
 }
 
-let encryptedDbCounter = 0;
+let testDbCounter = 0;
 
 /**
- * Create a PGlite instance for tests. When TRIBUTARY_TEST_ENCRYPTED is set,
- * returns a PGlite backed by EncryptedIdbFs.
+ * Which storage createTestDb() uses, selected by environment:
+ *
+ *   (default)                             in-memory PGlite
+ *   TRIBUTARY_TEST_STORAGE=tomefs         tomefs over (fake) IndexedDB
+ *   TRIBUTARY_TEST_STORAGE=tomefs-encrypted
+ *   TRIBUTARY_TEST_ENCRYPTED=1            same as tomefs-encrypted
+ *
+ * TRIBUTARY_TEST_MAX_PAGES sets the tomefs cache size (in 8 KB pages); a
+ * small value such as 64 forces constant eviction.
  */
-export async function createTestDb(): Promise<PGliteInterface> {
-  if (process.env.TRIBUTARY_TEST_ENCRYPTED) {
-    // @ts-ignore -- fake-indexeddb/auto types don't resolve under package.json "exports"
-    await import('fake-indexeddb/auto');
-    const nacl = await import('tweetnacl');
-    const { EncryptedIdbFs } = await import('./encryptedIdbFs.js');
-    const key = nacl.default.randomBytes(nacl.default.secretbox.keyLength);
-    const dbName = `test-encrypted-${encryptedDbCounter++}`;
-    info(`Creating encrypted PGlite database: ${dbName}`);
-    return new PGlite({
-      fs: new EncryptedIdbFs(dbName, key) as any,
-    });
-  }
-  return new PGlite();
+function testStorageMode(): 'memory' | 'tomefs' | 'tomefs-encrypted' {
+  if (process.env.TRIBUTARY_TEST_ENCRYPTED) return 'tomefs-encrypted';
+  const mode = process.env.TRIBUTARY_TEST_STORAGE;
+  if (mode === 'tomefs' || mode === 'tomefs-encrypted') return mode;
+  return 'memory';
 }
 
 /**
- * Create a TributaryClient for tests. When TRIBUTARY_TEST_ENCRYPTED is set,
- * the client's PGlite is backed by EncryptedIdbFs.
+ * Create a PGlite instance for tests. See testStorageMode() for how the
+ * environment selects in-memory, tomefs or encrypted tomefs storage.
+ */
+export async function createTestDb(): Promise<PGliteInterface> {
+  const mode = testStorageMode();
+  if (mode === 'memory') {
+    const db = new PGlite();
+    openTestDbs.push({ db, release: async () => {} });
+    return db;
+  }
+
+  // @ts-ignore -- fake-indexeddb/auto types don't resolve under package.json "exports"
+  await import('fake-indexeddb/auto');
+  const { createPreloadedPGliteFs, crashSafeStartParams } = await import('./tomefsStorage.js');
+  const dbName = `test-${mode}-${process.pid}-${testDbCounter++}`;
+  let encryptionKey: Uint8Array | undefined;
+  if (mode === 'tomefs-encrypted') {
+    const nacl = await import('tweetnacl');
+    encryptionKey = nacl.default.randomBytes(nacl.default.secretbox.keyLength);
+  }
+  const maxPages = Number(process.env.TRIBUTARY_TEST_MAX_PAGES) || undefined;
+  info(`Creating ${mode} PGlite database: ${dbName}`);
+  const storage = await createPreloadedPGliteFs({ dbName, encryptionKey, maxPages });
+  const db = new PGlite({ fs: storage.fs, startParams: crashSafeStartParams() });
+  openTestDbs.push({
+    db,
+    release: async () => {
+      storage.dispose();
+      const { storageDatabaseName } = await import('./storageBackend.js');
+      await new Promise<void>((resolve) => {
+        const request = indexedDB.deleteDatabase(storageDatabaseName(dbName));
+        request.onsuccess = request.onerror = request.onblocked = () => resolve();
+      });
+    },
+  });
+  return db;
+}
+
+const openTestDbs: Array<{ db: PGliteInterface; release: () => Promise<void> }> = [];
+
+/** How many databases createTestDb() has handed out and not yet closed. */
+export function testDbMark(): number {
+  return openTestDbs.length;
+}
+
+/**
+ * Close the databases createTestDb() created after `mark` (see
+ * testDbMark) and free their storage. A PGlite instance holds roughly
+ * 250 MB, so a test file that leaves one open per test needs gigabytes.
+ */
+export async function closeTestDbs(mark = 0): Promise<void> {
+  for (const { db, release } of openTestDbs.splice(mark)) {
+    try {
+      if (!db.closed) await db.close();
+    } catch {
+      // Already closed, or closed mid-query by the test itself.
+    }
+    await release();
+  }
+}
+
+/**
+ * Create a TributaryClient for tests, backed by createTestDb() unless a db
+ * is supplied.
  */
 export async function createTestClient(options: {
   server: Server;

@@ -10,12 +10,13 @@
     "preview": "vite preview",
     "test": "TRIBUTARY_LOG_LEVEL=5 vitest run",
     "test:verbose": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:browser": "vite build --config vite.browser-test.config.ts && node tests/browser/run.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.0",
     "@codemirror/language-data": "^6.5.2",
-    "@electric-sql/pglite": "^0.3.11",
+    "@electric-sql/pglite": "^0.6.1",
     "@heroicons/react": "^2.2.0",
     "@supabase/supabase-js": "^2.49.0",
     "@tailwindcss/typography": "^0.5.19",

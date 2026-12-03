@@ -13,7 +13,23 @@ export type { StreamStorageEstimate, QuotaEstimate } from './storage.js';
 export { estimateStreamStorageBytes, estimateQuota } from './storage.js';
 export { computeHash } from './hashUtils.js';
 export { deriveAuthKey, deriveStreamSeed, deriveStorageKey } from './kdf.js';
-export { EncryptedIdbFs, createEncryptedIdbfs, encryptBlob, decryptBlob } from './encryptedIdbFs.js';
+export { encryptBlob, decryptBlob } from './storageCrypto.js';
+export { EncryptedStorageBackend, StorageKeyError } from './encryptedStorageBackend.js';
+export {
+  STORAGE_DB_PREFIX,
+  STORAGE_BRIDGE_BYTES,
+  storageDatabaseName,
+  openStorage,
+  serveStorage,
+} from './storageBackend.js';
+export type { StorageOptions, OpenedStorage } from './storageBackend.js';
+export {
+  crashSafeStartParams,
+  createPreloadedPGliteFs,
+  createSabPGliteFs,
+  canUseWorkerStorage,
+} from './tomefsStorage.js';
+export type { PGliteFsOptions, PGliteStorage } from './tomefsStorage.js';
 export {
   createNodeFileReader,
   createBrowserFileReader,

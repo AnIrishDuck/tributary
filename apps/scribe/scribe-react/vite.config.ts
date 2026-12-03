@@ -9,6 +9,15 @@ import { VitePWA } from 'vite-plugin-pwa'
 const REACT_ESM = 'https://esm.sh/react@18.3.1'
 const REACT_EXTERNALS = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']
 
+// Cross-origin isolation enables SharedArrayBuffer, which the local database
+// needs to run in a worker with bounded memory (see src/db/persistence.ts).
+// Production sets the same headers in vercel.json. Without them the app
+// still works, but loads the whole database into memory at startup.
+const CROSS_ORIGIN_ISOLATION = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
@@ -78,14 +87,18 @@ export default defineConfig({
     // Bind to all interfaces for external access
     // Security: All key material stays in URL hash (client-side only)
     host: '0.0.0.0',
-    port: 3000
+    port: 3000,
+    headers: CROSS_ORIGIN_ISOLATION,
+  },
+  preview: {
+    headers: CROSS_ORIGIN_ISOLATION,
   },
   worker: {
     format: 'es',
   },
   optimizeDeps: {
     // Exclude PGlite from optimization to prevent WASM loading issues
-    exclude: ['@electric-sql/pglite'],
+    exclude: ['@electric-sql/pglite', 'tomefs'],
     // Force include buffer polyfill
     include: ['buffer'],
     esbuildOptions: {

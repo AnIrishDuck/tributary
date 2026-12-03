@@ -2,10 +2,9 @@
 
 import { Command } from 'commander';
 import { TributaryClient, deriveStreamSeed } from 'tributary-client';
-import { createCliServer, cliLogin, cliLogout, getCliAuthToken } from 'tributary-client/cli';
+import { createCliServer, cliLogin, cliLogout, getCliAuthToken, openCliDatabase } from 'tributary-client/cli';
 import { localMigrations, createHomeLibrary } from 'scribe-data';
 import { v4 as uuidv4 } from 'uuid';
-import { PGlite } from '@electric-sql/pglite';
 import nacl from 'tweetnacl';
 import fs from 'fs';
 import path from 'path';
@@ -31,8 +30,7 @@ const CONFIG_APP_ID = 'scribe';
  * Create a TributaryClient for the home library.
  */
 async function getHomeClient(): Promise<TributaryClient> {
-  await fs.promises.mkdir(HOME_DB_PATH, { recursive: true });
-  const pglite = new PGlite(HOME_DB_PATH);
+  const pglite = await openCliDatabase(HOME_DB_PATH);
   const server = await createCliServer();
   return new TributaryClient({ server, db: pglite as any });
 }
@@ -50,8 +48,7 @@ async function createSyncClient(directory: string, libraryPk: string, dbPath?: s
     pglitePath = path.join(directory, '.scribe', 'db');
   }
 
-  await fs.promises.mkdir(pglitePath, { recursive: true });
-  const pglite = new PGlite(pglitePath);
+  const pglite = await openCliDatabase(pglitePath);
   const server = await createCliServer();
   const client = new TributaryClient({ server, db: pglite as any });
 

@@ -13,7 +13,7 @@ algorithms.
 | Primitive | Library | Location | Purpose |
 |-----------|---------|----------|---------|
 | Ed25519 | TweetNaCl `nacl.sign` | `tributary-client/src/tributaryStream.ts` | Stream signing, blob authentication, chain integrity |
-| XSalsa20-Poly1305 | TweetNaCl `nacl.secretbox` | `tributary-client/src/tributaryStream.ts`, `tributary-client/src/encryptedIdbFs.ts` | Blob encryption, local DB encryption at rest |
+| XSalsa20-Poly1305 | TweetNaCl `nacl.secretbox` | `tributary-client/src/tributaryStream.ts`, `tributary-client/src/storageCrypto.ts` | Blob encryption, local DB encryption at rest |
 | SHA-256 | Web Crypto `crypto.subtle.digest` | `tributary-client/src/hashUtils.ts`, `supabase/functions/shared/crypto.ts` | Body hashing, chain hashing, key derivation |
 | PBKDF2 | Web Crypto `crypto.subtle.deriveKey` | `tributary-client/src/kdf.ts` | Master key derivation from password + email |
 | HKDF | Web Crypto `crypto.subtle.deriveKey` | `tributary-client/src/kdf.ts` | Domain separation (auth key, stream seed, storage key) |

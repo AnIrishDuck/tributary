@@ -10,6 +10,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./storageBackend": {
+      "types": "./dist/storageBackend.d.ts",
+      "default": "./dist/storageBackend.js"
+    },
+    "./tomefsStorage": {
+      "types": "./dist/tomefsStorage.d.ts",
+      "default": "./dist/tomefsStorage.js"
+    },
     "./cli": {
       "types": "./dist/cliUtils.d.ts",
       "default": "./dist/cliUtils.js"
@@ -26,11 +34,12 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@electric-sql/pglite": "^0.3.11",
+    "@electric-sql/pglite": "^0.6.1",
     "@supabase/supabase-js": "^2.97.0",
     "apache-arrow": "^18.1.0",
     "crypto-js": "^4.2.0",
     "merkletreejs": "^0.6.0",
+    "tomefs": "github:AnIrishDuck/tomefs#8d9e56b8a85c4929604cb1f2543abd15398d5d57",
     "tslog": "^4.10.2",
     "tweetnacl": "^1.0.3",
     "tweetnacl-util": "^0.15.1",

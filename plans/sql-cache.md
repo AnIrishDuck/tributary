@@ -1,5 +1,10 @@
 # Plan: SQL Query Cache with LRU Eviction
 
+> Note: this plan predates the move to tomefs. `EncryptedIdbFs` and
+> `encryptedIdbFs.ts` no longer exist; `encryptBlob` / `decryptBlob` live in
+> `tributary-client/src/storageCrypto.ts`, and startup no longer loads the
+> whole database in worker mode. See `docs/local-storage.md`.
+
 A persistent, optionally-encrypted, LRU-bounded cache of read-query results. Designed
 to dramatically reduce time-to-first-paint for warm databases (e.g. re-entering a
 Scribe Android activity that has already navigated to a note) by serving cached
