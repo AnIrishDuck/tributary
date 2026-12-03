@@ -9,6 +9,7 @@ This directory contains documentation for the Scribe app.
 - [Slug System](slugs.md) - How Scribe generates and manages note slugs
 - [Linking System](linking.md) - How Scribe handles internal note linking
 - [Local Layout](fs.md) - How Scribe maps libraries to the local filesystem
+- [Bucket Storage](bucket-storage.md) - Storing a library in your own S3-compatible bucket instead of a hosted server
 
 ## Overview
 

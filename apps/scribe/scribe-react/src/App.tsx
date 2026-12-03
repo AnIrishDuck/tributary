@@ -3,7 +3,7 @@ import { RouterProvider, createHashRouter } from 'react-router'
 import { routes } from './route'
 import { TributaryProvider } from 'scribe-react-common/src/context/tributaryContext'
 import { SyncStatusProvider } from 'scribe-react-common/src/context/syncStatusContext'
-import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey } from 'tributary-client'
+import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, type Server } from 'tributary-client'
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
@@ -11,6 +11,16 @@ import { getPGlite, closePGlite, wipeDatabase } from './db/persistence'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
+import { ensureHomeLibrary } from './storage/homeLibrary'
+import { BucketLoginScreen, BucketUnlockScreen, type BucketLoginResult } from './pages/BucketLoginScreen'
+import {
+  type BucketAccount,
+  clearBucketAccount,
+  createBucketServer,
+  loadBucketAccount,
+  loadBucketDraft,
+  saveBucketAccount,
+} from './storage/bucketAccount'
 
 // Create a Supabase auth client (only if project URL is configured).
 // The default auth options (persistSession, autoRefreshToken, detectSessionInUrl
@@ -27,33 +37,51 @@ if (CONFIG.SUPABASE_PROJECT_URL && CONFIG.API_KEY) {
 // before any React listener is registered, so we detect it here instead.
 const initialPasswordRecovery = window.location.hash.includes('type=recovery')
 
+// When set, this deployment has no hosted sign-in: users always connect their
+// own storage bucket.
+const bucketOnly = CONFIG.STORAGE_BACKEND === 's3'
+
 // Singleton to prevent multiple PGlite instances (WASM can only load once)
-let clientPromise: Promise<{ client: TributaryClient; server: TributaryServer }> | null = null
+let clientPromise: Promise<{ client: TributaryClient; server: Server }> | null = null
 
 /** Derive the per-account IndexedDB database name. */
-function accountDbName(session: Session | null): string {
-  const userId = session?.user?.id
+function accountDbName(userId: string | undefined): string {
   return userId ? `${CONFIG.DB_NAME}-${userId}` : CONFIG.DB_NAME
 }
 
-// Create client based on configuration
-// Uses real TributaryServer connecting to remote Supabase
-async function createTributaryClient(session: Session | null, encryptionKey?: Uint8Array) {
+/**
+ * Build the Server for the signed-in account: the user's own bucket for a
+ * bucket account, otherwise the hosted tributary server.
+ */
+function createServer(session: Session | null, bucketAccount: BucketAccount | null): Server {
+  if (bucketAccount) {
+    return createBucketServer(bucketAccount.config)
+  }
+  const server = new TributaryServer(CONFIG.API_URL, CONFIG.API_KEY)
+  if (session?.access_token) {
+    server.setWriteAuthToken(session.access_token)
+  }
+  return server
+}
+
+/** Where the signed-in account's data lives, for status and error screens. */
+function storageLocation(bucketAccount: BucketAccount | null): string {
+  return bucketAccount
+    ? `${bucketAccount.config.endpoint}/${bucketAccount.config.bucket}/${bucketAccount.config.prefix}`
+    : CONFIG.API_URL
+}
+
+// Create the tributary client for an account on the given server.
+async function createTributaryClient(server: Server, userId: string | undefined, encryptionKey?: Uint8Array) {
   // Return existing promise if already creating
   if (clientPromise) {
     return clientPromise
   }
 
   clientPromise = (async () => {
-    const server = new TributaryServer(CONFIG.API_URL, CONFIG.API_KEY)
-
-    if (session?.access_token) {
-      server.setWriteAuthToken(session.access_token)
-    }
-
     // Migrate: delete the legacy shared database if it exists.
     // Data is a local cache and can be re-synced from the server.
-    if (session?.user?.id && typeof indexedDB !== 'undefined' && indexedDB.databases) {
+    if (userId && typeof indexedDB !== 'undefined' && indexedDB.databases) {
       const dbs = await indexedDB.databases()
       const legacyPgliteName = `/pglite/${CONFIG.DB_NAME}`
       if (dbs.some(db => db.name === CONFIG.DB_NAME || db.name === legacyPgliteName)) {
@@ -68,7 +96,7 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
     // Use a separate per-account IndexedDB database for encrypted storage so
     // the two formats never collide, and per-account wipes can target only
     // the relevant database.
-    const baseDbName = accountDbName(session)
+    const baseDbName = accountDbName(userId)
     const dbName = encryptionKey ? `${baseDbName}-encrypted` : baseDbName
     const pglite = getPGlite(dbName, encryptionKey)
 
@@ -138,7 +166,7 @@ interface LoginResult {
 }
 
 // Login screen shown when Supabase auth is configured but user is not signed in
-function LoginScreen({ onLogin }: { onLogin: (result: LoginResult) => void }) {
+function LoginScreen({ onLogin, onUseBucket }: { onLogin: (result: LoginResult) => void; onUseBucket: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -251,6 +279,15 @@ function LoginScreen({ onLogin }: { onLogin: (result: LoginResult) => void }) {
                 Forgot password?
               </a>
             </div>
+            <div className="text-center">
+              <a
+                href="#"
+                onClick={e => { e.preventDefault(); onUseBucket() }}
+                className="text-sm text-blue-600 hover:text-blue-800"
+              >
+                Use your own storage bucket instead
+              </a>
+            </div>
           </form>
           )}
         </div>
@@ -346,15 +383,27 @@ function PasswordReentryScreen({ email, onLogin }: { email: string; onLogin: (re
 
 function App() {
   const [client, setClient] = useState<TributaryClient | null>(null)
-  const [server, setServer] = useState<TributaryServer | null>(null)
+  const [server, setServer] = useState<Server | null>(null)
   const [session, setSession] = useState<Session | null>(null)
+  // Bucket accounts ("bring your own storage"): signed in when bucketAccount is
+  // set; choseBucket shows the bucket sign-in instead of the hosted one.
+  const [bucketAccount, setBucketAccount] = useState<BucketAccount | null>(() => loadBucketAccount())
+  const [choseBucket, setChoseBucket] = useState(() => loadBucketDraft() !== null)
   const [authReady, setAuthReady] = useState(!supabaseAuth) // skip auth gate if no supabase auth
   const [error, setError] = useState<string | null>(null)
   const [passwordRecovery, setPasswordRecovery] = useState(initialPasswordRecovery)
   const [derivedKeyPair, setDerivedKeyPair] = useState<DerivedKeyPair | null>(null)
   const [setupStep, setSetupStep] = useState<string | null>(null)
 
-  const userId = session?.user?.id
+  const bucketMode = bucketOnly || choseBucket || bucketAccount !== null
+  // A hosted session is ignored while a bucket account is in use.
+  const hostedSession = bucketMode ? null : session
+  const userId = bucketAccount ? bucketAccount.userId : hostedSession?.user?.id
+  const accountEmail = bucketAccount ? bucketAccount.accountName : hostedSession?.user?.email
+  const signedIn = bucketAccount !== null || hostedSession !== null
+  // Whether this deployment has accounts at all (false only in local no-auth dev mode)
+  const authRequired = bucketMode || !!supabaseAuth
+  const ready = bucketMode || authReady
 
   // Encrypted storage state — key is derived from the user's password and
   // kept in memory only.  null means we haven't checked the account config yet.
@@ -369,11 +418,23 @@ function App() {
     setNeedsPasswordReentry(false)
   }
 
+  // Callback for BucketLoginScreen / BucketUnlockScreen
+  function handleBucketLogin(result: BucketLoginResult) {
+    saveBucketAccount(result.account)
+    setBucketAccount(result.account)
+    handleLogin(result)
+  }
+
   // Logout: sign out of Supabase and reset in-memory state.
   // The per-account local database is preserved so the next login is fast.
   async function logout() {
     clearPersistedRootSeed(userId)
-    if (supabaseAuth) {
+    if (bucketAccount) {
+      // Drops the saved secret key; the rest is kept to prefill the next sign-in
+      clearBucketAccount()
+      setBucketAccount(null)
+      setChoseBucket(true)
+    } else if (supabaseAuth) {
       await supabaseAuth.auth.signOut()
     }
     try {
@@ -396,9 +457,11 @@ function App() {
   // hold internal IndexedDB connections that prevent deleteDatabase from
   // completing — the reload closes them so the pending delete succeeds.
   async function clearAccount() {
-    const baseDbName = accountDbName(session)
+    const baseDbName = accountDbName(userId)
     clearPersistedRootSeed(userId)
-    if (supabaseAuth) {
+    if (bucketAccount) {
+      clearBucketAccount()
+    } else if (supabaseAuth) {
       await supabaseAuth.auth.signOut()
     }
     try {
@@ -441,7 +504,7 @@ function App() {
   // Check account config for encryptedStorage flag once we have a session.
   // This runs BEFORE client creation so we know whether to pass an encryption key.
   useEffect(() => {
-    if (!authReady || !session) return
+    if (!ready || !signedIn) return
     // Skip if we already know (e.g. just logged in and storageKey is set)
     if (encryptedStorageEnabled !== null) return
 
@@ -449,8 +512,7 @@ function App() {
 
     async function checkConfig() {
       try {
-        const tempServer = new TributaryServer(CONFIG.API_URL, CONFIG.API_KEY)
-        tempServer.setWriteAuthToken(session!.access_token)
+        const tempServer = createServer(hostedSession, bucketAccount)
         const config = await tempServer.getAccountConfig()
         const entry = config.find(e => e.key === 'encryptedStorage')
         const enabled = entry?.value === 'true'
@@ -470,16 +532,16 @@ function App() {
 
     checkConfig()
     return () => { mounted = false }
-  }, [authReady, session, encryptedStorageEnabled, storageKey])
+  }, [ready, hostedSession, bucketAccount, encryptedStorageEnabled, storageKey])
 
   // Initialize tributary client once we have a session (or auth is not configured)
   // and the encrypted-storage config check has completed.
   useEffect(() => {
-    if (!authReady) return
+    if (!ready) return
     // If auth is configured, require a session before initializing
-    if (supabaseAuth && !session) return
+    if (authRequired && !signedIn) return
     // Wait for the encrypted-storage config check to complete
-    if (supabaseAuth && encryptedStorageEnabled === null) return
+    if (authRequired && encryptedStorageEnabled === null) return
     // If encrypted storage is enabled, wait for the password-derived key
     if (encryptedStorageEnabled && !storageKey) return
 
@@ -488,7 +550,8 @@ function App() {
     async function init() {
       try {
         const { client: newClient, server: newServer } = await createTributaryClient(
-          session,
+          createServer(hostedSession, bucketAccount),
+          userId,
           encryptedStorageEnabled ? storageKey ?? undefined : undefined
         )
         if (mounted) {
@@ -496,8 +559,8 @@ function App() {
           setServer(newServer)
         }
 
-        // Keep write token fresh on session changes
-        if (supabaseAuth) {
+        // Keep write token fresh on session changes (hosted server only)
+        if (supabaseAuth && newServer instanceof TributaryServer) {
           // Proactively update token when Supabase auto-refreshes it
           const { data: { subscription } } = supabaseAuth.auth.onAuthStateChange((_event, session) => {
             newServer.setWriteAuthToken(session?.access_token ?? undefined)
@@ -529,7 +592,7 @@ function App() {
       mounted = false
       unsubscribe?.()
     }
-  }, [authReady, session, encryptedStorageEnabled, storageKey])
+  }, [ready, authRequired, hostedSession, bucketAccount, encryptedStorageEnabled, storageKey])
 
   // Persist the root seed when encrypted storage is NOT enabled, so that PWA
   // restarts can re-derive the key pair without prompting for the password.
@@ -552,7 +615,7 @@ function App() {
   // Includes a timeout to detect when the local database is stuck (e.g.
   // corrupted IndexedDB) so the user can recover instead of spinning forever.
   useEffect(() => {
-    if (!client || !derivedKeyPair || !session) return
+    if (!client || !derivedKeyPair || !signedIn) return
 
     let mounted = true
     let timedOut = false
@@ -566,30 +629,44 @@ function App() {
         await client!.addWriteKey(CONFIG.APP_ID, derivedKeyPair!.secretKey)
         console.log(`[registerHomeKey] addWriteKey done at ${elapsed()}`)
 
-        const existingHome = await client!.getHomeStream()
-        console.log(`[registerHomeKey] getHomeStream done at ${elapsed()}, exists=${!!existingHome}`)
-        if (!existingHome) {
-          if (mounted) setSetupStep('Setting up your library...')
+        if (bucketAccount) {
+          // A bucket account has no separate signup: its first sign-in creates
+          // the home library, later ones sync and adopt the existing one.
+          clearTimeout(timeoutId)
+          if (mounted) setSetupStep('Syncing your library...')
+          const outcome = await ensureHomeLibrary(client!, derivedKeyPair!)
+          console.log(`[registerHomeKey] home library ${outcome} at ${elapsed()}`)
+        } else {
+          const existingHome = await client!.getHomeStream()
+          console.log(`[registerHomeKey] getHomeStream done at ${elapsed()}, exists=${!!existingHome}`)
+          if (!existingHome) {
+            if (mounted) setSetupStep('Setting up your library...')
+            const publicKeyBase64 = base64url.encode(Buffer.from(derivedKeyPair!.publicKey))
+            await client!.setHomeStream(publicKeyBase64)
+            console.log(`[registerHomeKey] setHomeStream done at ${elapsed()}`)
+          }
+
+          // Database setup completed — clear the stuck-database timeout before
+          // starting sync, which can legitimately take a long time for large
+          // streams without indicating a problem.
+          clearTimeout(timeoutId)
+
+          if (mounted) setSetupStep('Syncing your library...')
           const publicKeyBase64 = base64url.encode(Buffer.from(derivedKeyPair!.publicKey))
-          await client!.setHomeStream(publicKeyBase64)
-          console.log(`[registerHomeKey] setHomeStream done at ${elapsed()}`)
-        }
-
-        // Database setup completed — clear the stuck-database timeout before
-        // starting sync, which can legitimately take a long time for large
-        // streams without indicating a problem.
-        clearTimeout(timeoutId)
-
-        if (mounted) setSetupStep('Syncing your library...')
-        const publicKeyBase64 = base64url.encode(Buffer.from(derivedKeyPair!.publicKey))
-        const stream = await client!.get(CONFIG.APP_ID, publicKeyBase64)
-        console.log(`[registerHomeKey] get stream done at ${elapsed()}, found=${!!stream}`)
-        if (stream) {
-          await stream.sync(1000)
-          console.log(`[registerHomeKey] initial sync done at ${elapsed()}`)
+          const stream = await client!.get(CONFIG.APP_ID, publicKeyBase64)
+          console.log(`[registerHomeKey] get stream done at ${elapsed()}, found=${!!stream}`)
+          if (stream) {
+            await stream.sync(1000)
+            console.log(`[registerHomeKey] initial sync done at ${elapsed()}`)
+          }
         }
       } catch (err) {
         console.error(`[registerHomeKey] failed at ${elapsed()}:`, err)
+        if (bucketAccount && mounted && !timedOut) {
+          // Without the home library a bucket account is unusable, so say so
+          // instead of continuing into an empty app.
+          setError(`Failed to set up your library in the bucket: ${err}`)
+        }
       }
 
       if (mounted && !timedOut) {
@@ -618,7 +695,7 @@ function App() {
       clearTimeout(timeoutId)
       setSetupStep(null)
     }
-  }, [client, derivedKeyPair, session])
+  }, [client, derivedKeyPair, hostedSession, bucketAccount])
 
   // Recover from missing home stream without forcing re-login.
   // This happens when the page is refreshed (or the PWA resumes) before the
@@ -657,7 +734,7 @@ function App() {
   }, [client, derivedKeyPair, passwordRecovery, encryptedStorageEnabled])
 
   // Show SetPasswordPage during password recovery flow (wait for client to be ready)
-  if (passwordRecovery && session && supabaseAuth && client) {
+  if (passwordRecovery && session && supabaseAuth && client && !bucketMode) {
     return (
       <SetPasswordPage
         supabase={supabaseAuth}
@@ -668,13 +745,28 @@ function App() {
     )
   }
 
+  // Show the bucket sign-in when the user (or the deployment) chose to store
+  // data in their own bucket and no bucket account is connected yet.
+  if (bucketMode && !bucketAccount) {
+    return (
+      <BucketLoginScreen
+        onConnect={handleBucketLogin}
+        draft={loadBucketDraft()}
+        onUseHosted={supabaseAuth && !bucketOnly ? () => setChoseBucket(false) : undefined}
+      />
+    )
+  }
+
   // Show login screen if auth is configured but user is not signed in
   if (supabaseAuth && authReady && !session) {
-    return <LoginScreen onLogin={handleLogin} />
+    return <LoginScreen onLogin={handleLogin} onUseBucket={() => setChoseBucket(true)} />
   }
 
   // Show password re-entry screen when encrypted storage is enabled but the
   // password-derived key is not in memory (e.g. page reload).
+  if (needsPasswordReentry && bucketAccount) {
+    return <BucketUnlockScreen account={bucketAccount} onUnlock={handleBucketLogin} onSignOut={logout} />
+  }
   if (needsPasswordReentry && session) {
     return <PasswordReentryScreen email={session.user.email!} onLogin={handleLogin} />
   }
@@ -709,8 +801,8 @@ function App() {
             <h1 className="text-2xl font-bold text-gray-900 mb-3">Initialization Error</h1>
             <p className="text-gray-700 mb-6">{error}</p>
             <div className="bg-gray-50 rounded-lg p-4 text-left mb-6">
-              <p className="text-xs text-gray-500 font-semibold mb-1">Server URL</p>
-              <p className="text-sm font-mono text-gray-700 break-all">{CONFIG.API_URL}</p>
+              <p className="text-xs text-gray-500 font-semibold mb-1">{bucketAccount ? 'Storage bucket' : 'Server URL'}</p>
+              <p className="text-sm font-mono text-gray-700 break-all">{storageLocation(bucketAccount)}</p>
             </div>
             <div className="flex flex-col gap-3">
               <button
@@ -748,7 +840,7 @@ function App() {
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Connecting to Tributary...</h2>
           <p className="text-gray-600 mb-6">Establishing secure connection</p>
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-          <p className="text-sm text-gray-500 mt-6 font-mono">{CONFIG.API_URL}</p>
+          <p className="text-sm text-gray-500 mt-6 font-mono">{storageLocation(bucketAccount)}</p>
         </div>
       </div>
     )
@@ -756,7 +848,7 @@ function App() {
 
   return (
     <SyncStatusProvider client={client}>
-      <TributaryProvider client={client} server={server} logout={logout} clearAccount={clearAccount} session={session ? { userId: session.user?.id, email: session.user?.email } : null}>
+      <TributaryProvider client={client} server={server} logout={logout} clearAccount={clearAccount} session={signedIn ? { userId, email: accountEmail } : null}>
         <RouterProvider router={router} />
       </TributaryProvider>
     </SyncStatusProvider>
