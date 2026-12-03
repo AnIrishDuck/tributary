@@ -16,6 +16,10 @@ export const CONFIG = {
   // Used for auth client to obtain JWTs for write access
   SUPABASE_PROJECT_URL: import.meta.env.VITE_SUPABASE_PROJECT_URL || undefined,
 
+  // Set to "s3" (VITE_STORAGE_BACKEND=s3) for a deployment with no hosted
+  // server: users always connect their own S3-compatible bucket.
+  STORAGE_BACKEND: import.meta.env.VITE_STORAGE_BACKEND || undefined,
+
   // Database name for IndexedDB persistence
   DB_NAME: 'scribe-db',
 
