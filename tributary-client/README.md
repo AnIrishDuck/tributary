@@ -94,11 +94,61 @@ const client = new TributaryClient({
 const data = client.addWriteKey('scribe', 'your-private-key-url-b64');
 ```
 
+### Serverless Setup (S3-compatible bucket) — prototype
+
+Instead of a tributary server, a client can talk directly to an S3-compatible
+bucket (AWS S3, Cloudflare R2, Tigris, MinIO, ...):
+
+```typescript
+import { TributaryClient, ObjectStoreServer, S3ObjectStore } from 'tributary-client';
+
+const store = new S3ObjectStore({
+  endpoint: 'https://<account-id>.r2.cloudflarestorage.com',
+  bucket: 'my-tributary',
+  accessKeyId: '...',
+  secretAccessKey: '...',
+});
+
+// Run once when the user configures a bucket: fails if the service does not
+// enforce conditional writes, which stream consistency depends on.
+await store.checkConditionalWriteSupport();
+
+const client = new TributaryClient({ server: new ObjectStoreServer(store) });
+```
+
+How it maps onto the bucket:
+
+- **Streams** are one object per entry at `streams/{pubkey}/{sequence}`. Appends
+  use `PUT` with `If-None-Match: *`, so the first writer of a sequence number
+  wins and everyone else gets a conflict, exactly like the hosted server.
+- **Blobs** are one object per encrypted chunk under `blobs/{rootHash}/`, plus a
+  manifest written once all chunks are present.
+- **Account config** is one small object per entry under `config/`. The bucket
+  credentials are the account.
+
+Things to know:
+
+- Signature, hash-chain and merkle-proof checks run in the client. Anyone with
+  write credentials can bypass them, so write access means full trust; readers
+  still verify the hash chain on sync.
+- Used from a browser, the bucket needs a CORS policy allowing the app's origin,
+  the `GET`, `PUT`, `HEAD` and `DELETE` methods, and the `Authorization`,
+  `Content-Type`, `If-None-Match`, `Range`, `X-Amz-Date` and
+  `X-Amz-Content-Sha256` request headers (plus `X-Amz-Security-Token` when
+  using session credentials).
+- Syncing fetches one object per stream entry (8 at a time), so replaying a
+  long stream costs more requests than the hosted server's batch endpoint.
+- The test suite runs this backend against an in-memory fake of the S3 API. It
+  has not yet been exercised against a real provider; see Testing below.
+
+`ObjectStoreServer` works on any `ObjectStore` (`putIfAbsent`, `get`, `list`,
+...), so other storage services can be added by implementing that interface.
+
 ### Configuration Options
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `server` | Server | Server implementation (TributaryServer or FakeServer) |
+| `server` | Server | Server implementation (TributaryServer, ObjectStoreServer or FakeServer) |
 | `db` | PGlite | Optional existing PGlite instance |
 
 ## API
@@ -190,3 +240,19 @@ In normal operation, the client will be passed a `TributaryServer(url)` which wi
 However, in testing this enables us to pass in a `FakeServer` which stores all stream entries in memory. Crucially, this `FakeServer` MUST IMPLEMENT THE SAME HASH AND SIGNATURE VALIDATIONS THAT `tributary-server` DOES.
 
 This will ensure smooth operation when we switch from testing to normal usage.
+
+#### Testing the S3 backend
+
+`S3ObjectStore` is tested against `FakeS3`, an in-memory fake of the S3 REST
+API that is substituted for `fetch`, so no server is needed. To run the whole
+client suite on the S3 backend instead of `FakeServer`:
+
+```bash
+TRIBUTARY_TEST_BACKEND=s3-fake npm run test   # or: make test-client-s3
+```
+
+To run against a real bucket, set `TRIBUTARY_TEST_BACKEND=s3` together with
+`TRIBUTARY_TEST_S3_ENDPOINT`, `TRIBUTARY_TEST_S3_BUCKET`,
+`TRIBUTARY_TEST_S3_ACCESS_KEY_ID`, `TRIBUTARY_TEST_S3_SECRET_ACCESS_KEY` and
+optionally `TRIBUTARY_TEST_S3_REGION`. Each test server writes under its own
+`tributary-test/...` key prefix; objects are not cleaned up afterwards.

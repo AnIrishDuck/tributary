@@ -29,6 +29,7 @@
     "@electric-sql/pglite": "^0.3.11",
     "@supabase/supabase-js": "^2.97.0",
     "apache-arrow": "^18.1.0",
+    "aws4fetch": "^1.0.20",
     "crypto-js": "^4.2.0",
     "merkletreejs": "^0.6.0",
     "tslog": "^4.10.2",
