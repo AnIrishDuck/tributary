@@ -39,7 +39,7 @@
     "apache-arrow": "^18.1.0",
     "crypto-js": "^4.2.0",
     "merkletreejs": "^0.6.0",
-    "tomefs": "github:AnIrishDuck/tomefs#8d9e56b8a85c4929604cb1f2543abd15398d5d57",
+    "tomefs": "git+https://github.com/AnIrishDuck/tomefs.git#8d9e56b8a85c4929604cb1f2543abd15398d5d57",
     "tslog": "^4.10.2",
     "tweetnacl": "^1.0.3",
     "tweetnacl-util": "^0.15.1",
