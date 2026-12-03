@@ -26,6 +26,14 @@ test-client-encrypted:
 	@echo "Running tributary-client tests (encrypted backend)..."
 	cd tributary-client && TRIBUTARY_TEST_ENCRYPTED=1 npm run test
 
+# Test tributary-client against the S3 backend (ObjectStoreServer on an
+# in-memory fake S3). Run with TRIBUTARY_TEST_BACKEND=s3 and the
+# TRIBUTARY_TEST_S3_* variables set to use a real S3-compatible bucket instead.
+.PHONY: test-client-s3
+test-client-s3:
+	@echo "Running tributary-client tests (S3 backend)..."
+	cd tributary-client && TRIBUTARY_TEST_BACKEND=s3-fake npm run test
+
 # Test cli-scripts (bash scripts in cli-tests directory)
 .PHONY: test-cli-scripts
 test-cli-scripts:
@@ -122,6 +130,7 @@ help:
 	@echo "  test-server       - Run tributary-server tests"
 	@echo "  test-client       - Run tributary-client tests"
 	@echo "  test-client-encrypted - Run tributary-client tests with encrypted storage"
+	@echo "  test-client-s3    - Run tributary-client tests against the S3 backend"
 	@echo "  test-cli-scripts  - Run cli-tests scripts"
 	@echo ""
 	@echo "Building:"
