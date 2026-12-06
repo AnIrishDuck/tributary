@@ -15,6 +15,17 @@ export { computeHash } from './hashUtils.js';
 export { deriveAuthKey, deriveStreamSeed, deriveStorageKey } from './kdf.js';
 export { EncryptedIdbFs, createEncryptedIdbfs, encryptBlob, decryptBlob } from './encryptedIdbFs.js';
 export {
+  MemorySnapshotStore,
+  SnapshotFormatError,
+  SnapshotScheduler,
+  encodeSnapshot,
+  decodeSnapshot,
+  writeSnapshot,
+  readSnapshot,
+  idbDatabaseExists,
+} from './snapshot.js';
+export type { SnapshotStore, SnapshotSchedulerOptions } from './snapshot.js';
+export {
   createNodeFileReader,
   createBrowserFileReader,
   createDragAndDropFileReader,

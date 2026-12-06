@@ -503,6 +503,8 @@ const PGDATA = '/tmp/pglite/base'
 export class EncryptedIdbFs extends IdbFs {
   private encryptionKey: Uint8Array
   private idbfs: any = null
+  private latestSync: Promise<void> = Promise.resolve()
+  private closed = false
 
   /**
    * @param dataDir        Storage name (e.g. "scribe-db")
@@ -540,12 +542,42 @@ export class EncryptedIdbFs extends IdbFs {
     }
   }
 
-  // initialSyncFs() and syncToFs() inherited from IdbFs — they just call
-  // FS.syncfs() which delegates to mount.type.syncfs(), i.e. our idbfs.
+  // initialSyncFs() is inherited from IdbFs — it just calls FS.syncfs(),
+  // which delegates to mount.type.syncfs(), i.e. our idbfs.
+
+  /**
+   * Same as IdbFs.syncToFs(), but remembers the sync so closeFs() can wait
+   * for it, and does nothing once the filesystem is closed.
+   *
+   * PGlite does not wait for syncs it started with relaxed durability, so
+   * without this a sync can still be running — or start — after closeFs()
+   * has closed the IndexedDB connection.
+   */
+  async syncToFs(relaxedDurability?: boolean): Promise<void> {
+    if (this.closed) return
+    const sync = super.syncToFs(relaxedDurability)
+    this.latestSync = sync.catch(() => {})
+    return sync
+  }
 
   async closeFs() {
-    const db = this.idbfs?.dbs?.[`/pglite/${this.dataDir}`]
-    if (db) db.close()
-    this.pg?.Module?.FS?.quit()
+    // Wait for syncs in flight, including one that was queued behind another
+    // and only starts once the first finishes.
+    let waitedFor: Promise<void> | null = null
+    while (waitedFor !== this.latestSync) {
+      waitedFor = this.latestSync
+      await waitedFor
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    try {
+      // Persist what Postgres wrote while shutting down (PGlite closes the
+      // filesystem after the shutdown checkpoint, without syncing again).
+      if (this.pg?.Module?.FS) await super.syncToFs(false)
+    } finally {
+      this.closed = true
+      const db = this.idbfs?.dbs?.[`/pglite/${this.dataDir}`]
+      if (db) db.close()
+      this.pg?.Module?.FS?.quit()
+    }
   }
 }

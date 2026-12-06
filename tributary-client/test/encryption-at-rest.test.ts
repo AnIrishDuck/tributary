@@ -110,3 +110,39 @@ describe('encryption at rest: canary phrase visibility', () => {
     expect(anyContainsString(chunks, CANARY)).toBe(false)
   }, 60_000)
 })
+
+describe('EncryptedIdbFs close with relaxed durability', () => {
+  // With relaxedDurability PGlite starts filesystem syncs without waiting for
+  // them, so a sync can still be pending when the database is closed.
+  it('persists writes made just before close, without syncing after the connection is closed', async () => {
+    const key = nacl.randomBytes(nacl.secretbox.keyLength)
+    const dbName = 'relaxed-close-test'
+
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    try {
+      const db = new PGlite({
+        fs: new EncryptedIdbFs(dbName, key) as any,
+        relaxedDurability: true,
+      })
+      await db.exec('CREATE TABLE notes (id INT PRIMARY KEY, body TEXT)')
+      // Several writes in a row leave one sync running and another queued.
+      for (let i = 0; i < 5; i++) {
+        await db.query('INSERT INTO notes (id, body) VALUES ($1, $2)', [i, CANARY])
+      }
+      await db.close()
+
+      // Give any stray sync a chance to run against the closed connection.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(rejections).toEqual([])
+
+      const reopened = new PGlite({ fs: new EncryptedIdbFs(dbName, key) as any })
+      const result = await reopened.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM notes')
+      expect(result.rows[0].count).toBe(5)
+      await reopened.close()
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+  })
+})
