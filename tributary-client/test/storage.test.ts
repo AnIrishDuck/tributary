@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage } from '../src/index'
+import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from '../src/index'
 
 describe('estimateStreamStorageBytes', () => {
   it('returns zero for an empty schema', async () => {
@@ -205,5 +205,40 @@ describe('isStoragePersistent', () => {
       },
     })
     expect(await isStoragePersistent()).toBeNull()
+  })
+})
+
+describe('queryPersistentStoragePermission', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns null when the Permissions API is unavailable', async () => {
+    expect(await queryPersistentStoragePermission()).toBeNull()
+  })
+
+  it('returns the state the browser reports for persistent-storage', async () => {
+    const queried: string[] = []
+    vi.stubGlobal('navigator', {
+      permissions: {
+        query: async ({ name }: { name: string }) => {
+          queried.push(name)
+          return { state: 'denied' }
+        },
+      },
+    })
+    expect(await queryPersistentStoragePermission()).toBe('denied')
+    expect(queried).toEqual(['persistent-storage'])
+  })
+
+  it('returns null when the browser does not know the permission', async () => {
+    vi.stubGlobal('navigator', {
+      permissions: {
+        query: async () => {
+          throw new TypeError('unknown permission')
+        },
+      },
+    })
+    expect(await queryPersistentStoragePermission()).toBeNull()
   })
 })

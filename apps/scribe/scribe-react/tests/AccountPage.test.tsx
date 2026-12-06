@@ -25,6 +25,13 @@ function installStorage(storage: FakeStorageManager | undefined) {
   Object.defineProperty(navigator, 'storage', { configurable: true, value: storage })
 }
 
+function installPermissionState(state: 'granted' | 'denied' | 'prompt' | undefined) {
+  Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: state ? { query: async () => ({ state }) } : undefined,
+  })
+}
+
 function renderAccountPage() {
   const { client, server } = createTestTributaryClient()
   render(
@@ -39,6 +46,7 @@ function renderAccountPage() {
 describe('AccountPage storage persistence status', () => {
   afterEach(() => {
     installStorage(undefined)
+    installPermissionState(undefined)
   })
 
   it('shows that persistent storage is authorized', async () => {
@@ -78,6 +86,19 @@ describe('AccountPage storage persistence status', () => {
       expect(screen.getByRole('button', { name: 'Request persistent storage' })).not.toBeDisabled()
     )
     expect(screen.getByText(/Storage is not persistent/)).toBeInTheDocument()
+    // The tap must have a visible result even though nothing changed
+    expect(await screen.findByText(/The browser declined the request without asking/)).toBeInTheDocument()
+  })
+
+  it('explains that the site permission is blocked when the browser reports it denied', async () => {
+    installStorage(new FakeStorageManager(false, false))
+    installPermissionState('denied')
+    renderAccountPage()
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Request persistent storage' }))
+
+    expect(await screen.findByText(/Persistent storage is blocked for this site/)).toBeInTheDocument()
   })
 
   it('warns when the Storage API is unavailable', async () => {

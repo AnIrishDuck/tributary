@@ -1,7 +1,7 @@
 import { TributaryStream } from 'tributary-client'
 
 // Re-export generic storage utilities from tributary-client
-export { estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage } from 'tributary-client'
+export { estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from 'tributary-client'
 export type { StreamStorageEstimate, QuotaEstimate } from 'tributary-client'
 
 export interface LibraryStorageEstimate {

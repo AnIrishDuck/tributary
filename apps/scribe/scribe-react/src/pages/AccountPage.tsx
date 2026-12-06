@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowLeftIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import { useTributary } from 'scribe-react-common/src/context/tributaryContext'
-import { getHomeCollections, getLibraries, estimateQuota, isStoragePersistent, requestPersistentStorage } from 'scribe-data'
+import { getHomeCollections, getLibraries, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from 'scribe-data'
 import type { QuotaEstimate } from 'scribe-data'
 import { wipeDatabase } from '../db/persistence'
 import { CONFIG } from '../config'
@@ -21,6 +21,8 @@ const AccountPage: React.FC = () => {
   // true = persistent, false = browser may evict, null = status unavailable
   const [persistent, setPersistent] = useState<boolean | null>(null)
   const [requestingPersistence, setRequestingPersistence] = useState(false)
+  // Set after a request from this page was declined, so the tap has a visible result
+  const [declined, setDeclined] = useState<'blocked' | 'declined' | null>(null)
   const [loading, setLoading] = useState(true)
   const [encryptedStorage, setEncryptedStorage] = useState<boolean | null>(null)
   const [toggling, setToggling] = useState(false)
@@ -56,8 +58,14 @@ const AccountPage: React.FC = () => {
   // dropped the startup request) get another chance to prompt.
   async function handleRequestPersistence() {
     setRequestingPersistence(true)
+    setDeclined(null)
     try {
-      setPersistent(await requestPersistentStorage())
+      const granted = await requestPersistentStorage()
+      setPersistent(granted)
+      if (granted === false) {
+        const permission = await queryPersistentStoragePermission()
+        setDeclined(permission === 'denied' ? 'blocked' : 'declined')
+      }
     } finally {
       setRequestingPersistence(false)
     }
@@ -176,6 +184,13 @@ const AccountPage: React.FC = () => {
                       >
                         Request persistent storage
                       </button>
+                    )}
+                    {persistent === false && declined && (
+                      <p className="mt-1" role="status">
+                        {declined === 'blocked'
+                          ? 'Persistent storage is blocked for this site. Allow it in the browser\'s site permissions, then try again.'
+                          : 'The browser declined the request without asking. Some browsers only allow this for installed or frequently used sites.'}
+                      </p>
                     )}
                   </div>
                 </div>

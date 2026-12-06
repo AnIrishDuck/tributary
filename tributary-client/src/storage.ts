@@ -149,6 +149,35 @@ export async function requestPersistentStorage(): Promise<boolean | null> {
   }
 }
 
+/**
+ * Read the browser's `persistent-storage` permission state without
+ * requesting anything. `'denied'` means the browser (or the user's site
+ * settings) is blocking persistence, so `requestPersistentStorage()` will
+ * keep returning `false` until that setting changes.
+ *
+ * Returns `null` when the Permissions API is unavailable or does not know
+ * the `persistent-storage` permission.
+ */
+export async function queryPersistentStoragePermission(): Promise<
+  'granted' | 'denied' | 'prompt' | null
+> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.permissions ||
+      typeof navigator.permissions.query !== 'function'
+    ) {
+      return null
+    }
+    const status = await navigator.permissions.query({
+      name: 'persistent-storage',
+    })
+    return status.state
+  } catch {
+    return null
+  }
+}
+
 /** Quote a SQL identifier to prevent injection. */
 function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
