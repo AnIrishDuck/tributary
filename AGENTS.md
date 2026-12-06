@@ -13,6 +13,7 @@ See README.md for architecture details.
 - **tributary-client/** — TypeScript library wrapping PGLite with persistence
 - **tributary-cli/** — TypeScript CLI for debugging and testing
 - **apps/scribe/** — markdown document editor app (scribe-data, scribe-cli, scribe-react)
+- **apps/scribe/scribe-tauri/** — native shell (Tauri) for scribe-react; see its README
 - **cli-tests/** — bash integration test scripts
 
 ## Dependencies & building

@@ -1,0 +1,22 @@
+{
+  "name": "scribe-tauri",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Native shell (Tauri) for Scribe: desktop, iOS and Android",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:web": "npm run build --workspace=tributary-client && npm run build --workspace=scribe-data && npm run build:tauri --workspace=scribe-react",
+    "ios:init": "tauri ios init",
+    "ios:dev": "tauri ios dev",
+    "ios:build": "tauri ios build",
+    "android:init": "tauri android init",
+    "android:dev": "tauri android dev",
+    "android:build": "tauri android build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

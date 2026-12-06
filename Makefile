@@ -86,6 +86,21 @@ build-client:
 	@echo "Building tributary-client..."
 	cd tributary-client && npm run build
 
+# Build the scribe web bundle that ships inside the native (Tauri) shell.
+# Output: apps/scribe/scribe-react/dist-tauri
+.PHONY: build-scribe-tauri-web
+build-scribe-tauri-web:
+	@echo "Building scribe web bundle for the native shell..."
+	npm run build:web --workspace=scribe-tauri
+
+# Test the snapshot and native-platform code behind the scribe native shell
+.PHONY: test-scribe-native
+test-scribe-native:
+	@echo "Running snapshot and native platform tests..."
+	cd tributary-client && npx vitest run test/snapshot.test.ts
+	cd apps/scribe/scribe-react-common && npx vitest run src/platform
+	cd apps/scribe/scribe-react && npx vitest run tests/native tests/persistenceSnapshots.test.ts
+
 # Convenience target to ensure all dependencies are built
 .PHONY: build-all
 build-all: build-client build-cli
@@ -123,11 +138,13 @@ help:
 	@echo "  test-client       - Run tributary-client tests"
 	@echo "  test-client-encrypted - Run tributary-client tests with encrypted storage"
 	@echo "  test-cli-scripts  - Run cli-tests scripts"
+	@echo "  test-scribe-native - Run snapshot and native platform tests"
 	@echo ""
 	@echo "Building:"
 	@echo "  build-cli         - Build tributary-cli"
 	@echo "  build-client      - Build tributary-client bundle"
 	@echo "  build-all         - Build all components"
+	@echo "  build-scribe-tauri-web - Build the scribe web bundle for the native shell"
 	@echo ""
 	@echo "Cleanup:"
 	@echo "  clean-test-dbs    - Remove test databases"
