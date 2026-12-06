@@ -92,6 +92,41 @@ export async function estimateQuota(): Promise<QuotaEstimate | null> {
   }
 }
 
+/**
+ * Ask the browser to make this origin's storage persistent, so that the
+ * local database (IndexedDB) is exempt from automatic eviction under
+ * storage pressure.
+ *
+ * Returns `true` when storage is (or already was) persistent, `false` when
+ * the browser declined, and `null` when the Storage API is unavailable
+ * (e.g. in Node/test environments, insecure contexts, or unsupported
+ * browsers).
+ *
+ * Note that some browsers (Firefox) show a permission prompt, in which case
+ * the returned promise does not settle until the user answers. Callers
+ * should not block startup on it.
+ */
+export async function requestPersistentStorage(): Promise<boolean | null> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.persist !== 'function'
+    ) {
+      return null
+    }
+    if (
+      typeof navigator.storage.persisted === 'function' &&
+      (await navigator.storage.persisted())
+    ) {
+      return true
+    }
+    return await navigator.storage.persist()
+  } catch {
+    return null
+  }
+}
+
 /** Quote a SQL identifier to prevent injection. */
 function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`

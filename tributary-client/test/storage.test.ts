@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota } from '../src/index'
+import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota, requestPersistentStorage } from '../src/index'
 
 describe('estimateStreamStorageBytes', () => {
   it('returns zero for an empty schema', async () => {
@@ -110,5 +110,62 @@ describe('estimateQuota', () => {
   it('returns null when navigator.storage is unavailable', async () => {
     const result = await estimateQuota()
     expect(result).toBeNull()
+  })
+})
+
+describe('requestPersistentStorage', () => {
+  /** Fake StorageManager that tracks persistence like a browser would. */
+  class FakeStorageManager {
+    persistCalls = 0
+    constructor(private isPersisted: boolean, private grant: boolean) {}
+    async persisted() {
+      return this.isPersisted
+    }
+    async persist() {
+      this.persistCalls++
+      if (this.grant) this.isPersisted = true
+      return this.isPersisted
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns null when navigator.storage is unavailable', async () => {
+    expect(await requestPersistentStorage()).toBeNull()
+  })
+
+  it('requests persistence and returns true when granted', async () => {
+    const storage = new FakeStorageManager(false, true)
+    vi.stubGlobal('navigator', { storage })
+    expect(await requestPersistentStorage()).toBe(true)
+    expect(storage.persistCalls).toBe(1)
+    expect(await storage.persisted()).toBe(true)
+  })
+
+  it('returns false when the browser declines', async () => {
+    const storage = new FakeStorageManager(false, false)
+    vi.stubGlobal('navigator', { storage })
+    expect(await requestPersistentStorage()).toBe(false)
+    expect(storage.persistCalls).toBe(1)
+  })
+
+  it('does not re-request when storage is already persistent', async () => {
+    const storage = new FakeStorageManager(true, false)
+    vi.stubGlobal('navigator', { storage })
+    expect(await requestPersistentStorage()).toBe(true)
+    expect(storage.persistCalls).toBe(0)
+  })
+
+  it('returns null when the request throws', async () => {
+    vi.stubGlobal('navigator', {
+      storage: {
+        persist: async () => {
+          throw new Error('SecurityError')
+        },
+      },
+    })
+    expect(await requestPersistentStorage()).toBeNull()
   })
 })

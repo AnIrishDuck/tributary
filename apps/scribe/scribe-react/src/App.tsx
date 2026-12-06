@@ -3,7 +3,7 @@ import { RouterProvider, createHashRouter } from 'react-router'
 import { routes } from './route'
 import { TributaryProvider } from 'scribe-react-common/src/context/tributaryContext'
 import { SyncStatusProvider } from 'scribe-react-common/src/context/syncStatusContext'
-import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey } from 'tributary-client'
+import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, requestPersistentStorage } from 'tributary-client'
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
@@ -50,6 +50,15 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
     if (session?.access_token) {
       server.setWriteAuthToken(session.access_token)
     }
+
+    // Ask the browser not to evict our IndexedDB data under storage
+    // pressure. Not awaited: some browsers prompt the user, and startup
+    // must not wait on the answer.
+    void requestPersistentStorage().then((persisted) => {
+      if (persisted === false) {
+        console.warn('[createTributaryClient] persistent storage not granted; local data may be evicted by the browser')
+      }
+    })
 
     // Migrate: delete the legacy shared database if it exists.
     // Data is a local cache and can be re-synced from the server.
