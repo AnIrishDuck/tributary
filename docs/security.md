@@ -250,19 +250,20 @@ The server stores blobs in a single `blobs` table:
 The primary key is `(pubkey, id)`. Indexes exist on `(pubkey, sequence_number)`
 and `owner_id`.
 
-**Row Level Security (RLS)** is enabled:
+**Row Level Security (RLS)** is enabled on every table with **no policies**,
+and all table privileges are revoked from the `anon` and `authenticated` roles
+(`supabase/migrations/20261206000000_lock_down_client_access.sql`). Clients
+cannot reach any table through the Supabase Data API:
 
-- **SELECT:** Public. Anyone can read blobs. Since data is encrypted, public
-  read access does not compromise confidentiality. An attacker needs the
-  stream's public key to even locate blobs, and the private key to decrypt
-  them.
-- **INSERT:** Authenticated users only (enforced via Supabase JWT). Edge
-  functions operate with the service role and bypass RLS for writes. The
-  upload handler independently verifies the Ed25519 signature before storing.
-- **UPDATE:** Authenticated users may only update blobs where
-  `owner_id = auth.uid()`.
-- **DELETE:** No policy exists. Deletions are not permitted through standard
-  database access.
+- **All access goes through the edge functions**, which connect with the
+  service role. Reads require knowing the stream's public key; writes require a
+  Supabase JWT and a valid Ed25519 signature over the chain hash.
+- **No direct SELECT.** Public table reads would let anyone enumerate every
+  stream, its owning account and its ciphertext. Because root stream public
+  keys are derived from email + password, such a list would also allow offline
+  password guessing.
+- **No direct INSERT / UPDATE / DELETE.** Direct writes would bypass signature
+  and hash-chain verification.
 
 ### Client-Side (PGLite)
 
@@ -351,7 +352,7 @@ security-critical code paths:
 | Client keypair generation| `apps/scribe/scribe-react/src/utils/crypto.ts`        |
 | Server signature verify  | `supabase/functions/shared/crypto.ts`                 |
 | Server upload handler    | `supabase/functions/shared/routes.ts`                 |
-| Database schema / RLS    | `supabase/migrations/20260218000000_secure_rls.sql`   |
+| Database schema / RLS    | `supabase/migrations/20261206000000_lock_down_client_access.sql` |
 | Password flow            | `apps/scribe/scribe-react/src/pages/SetPasswordPage.tsx` |
 
 Corresponding test files:
