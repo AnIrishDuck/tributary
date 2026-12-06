@@ -2,8 +2,9 @@
  * Benchmark page. Runs the real TributaryClient / TributaryStream code paths
  * against a FakeServer, with the PGlite instance hosted according to ?mode=.
  *
- *   mode   = main | stock | direct | batch | tributary
- *            (tributary = the shipped worker mode: client, crypto and sync all in the worker)
+ *   mode   = main      PGlite + TributaryClient on the main thread
+ *            stock     TributaryClient on the main thread, PGlite in PGliteWorker
+ *            tributary worker mode: client, crypto and sync all in the worker
  *   fs     = mem | idb | enc
  *   phase  = full (default) | seed | warm
  */
@@ -13,7 +14,6 @@ import * as base64url from 'urlsafe-base64'
 import { TributaryClient } from '../../src/tributaryClient'
 import { FakeServer } from '../../src/fakeServer'
 import { makeDb } from './makeDb'
-import { DirectWorkerDb } from './directWorkerClient'
 import { connectTributaryWorker } from '../../src/worker/remote'
 
 const qs = new URLSearchParams(location.search)
@@ -109,31 +109,12 @@ async function openDb(): Promise<any> {
     await db.waitReady
     return db
   }
-  if (mode === 'stock') {
-    const db = new PGliteWorker(new Worker('/worker-stock.js', { type: 'module' }), {
-      dataDir: fsKind === 'mem' ? undefined : `idb://${DB_NAME}`,
-      meta: opts,
-    } as any)
-    await db.waitReady
-    return db
-  }
-  const db = new DirectWorkerDb(new Worker('/worker-direct.js', { type: 'module' }), opts)
+  const db = new PGliteWorker(new Worker('/worker-stock.js', { type: 'module' }), {
+    dataDir: fsKind === 'mem' ? undefined : `idb://${DB_NAME}`,
+    meta: opts,
+  } as any)
   await db.waitReady
   return db
-}
-
-/**
- * In `batch` mode we emulate what TributaryStream would do if it routed
- * non-interactive transactions through a single round trip: reads become
- * batch([SET LOCAL search_path, query]).
- */
-function readVia(db: any, stream: any) {
-  if (mode !== 'batch') return (sql: string, params?: any[]) => stream.query(sql, params)
-  const searchPath = `SET LOCAL search_path TO ${stream.getSchemaName()}, public`
-  return async (sql: string, params?: any[]) => {
-    const out = await db.batch([{ sql: searchPath }, { sql, params: params ?? [] }])
-    return out[1]
-  }
 }
 
 const body = (i: number) => `# Note ${i}\n\n` + 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(36)
@@ -239,7 +220,7 @@ async function run() {
 
   const client = new TributaryClient({ server, db })
   const stream = await client.addWriteKey('bench', privateKey)
-  const read = readVia(db, stream)
+  const read = (sql: string, params?: any[]) => stream.query(sql, params)
 
   // ── Raw round trip ─────────────────────────────────────────────────────
   results.rawSelect1 = await series(200, () => db.query('SELECT 1'))
@@ -266,31 +247,19 @@ async function run() {
   results.hugeRead = await series(5, () => db.query(`SELECT g AS id, repeat(md5(g::text), 64) AS body FROM generate_series(1, 2500) g`))
 
   // ── Replay-shaped transaction: 1000 × (SAVEPOINT, INSERT, RELEASE) ────
-  // Same statement shape as TributaryStream.sync() phase 2. In `batch` mode
-  // the whole transaction is shipped to the worker in one message.
+  // Same statement shape as TributaryStream.sync() phase 2, driven from this
+  // thread. (Worker mode has no equivalent: its sync never leaves the worker.)
   {
     await db.exec(`CREATE TABLE replay_target (id int primary key, title text, body text)`)
     const groups = 1000
     const text = body(0)
-    const replay = await timed(async () => {
-      if (mode === 'batch') {
-        const stmts: any[] = []
-        for (let i = 0; i < groups; i++) {
-          stmts.push({ sql: `SAVEPOINT b_${i}` })
-          stmts.push({ sql: `INSERT INTO replay_target VALUES ($1, $2, $3)`, params: [i, `Note ${i}`, text] })
-          stmts.push({ sql: `RELEASE SAVEPOINT b_${i}` })
-        }
-        await db.batch(stmts)
-      } else {
-        await db.transaction(async (tx: any) => {
-          for (let i = 0; i < groups; i++) {
-            await tx.exec(`SAVEPOINT b_${i}`)
-            await tx.query(`INSERT INTO replay_target VALUES ($1, $2, $3)`, [i, `Note ${i}`, text])
-            await tx.exec(`RELEASE SAVEPOINT b_${i}`)
-          }
-        })
+    const replay = await timed(() => db.transaction(async (tx: any) => {
+      for (let i = 0; i < groups; i++) {
+        await tx.exec(`SAVEPOINT b_${i}`)
+        await tx.query(`INSERT INTO replay_target VALUES ($1, $2, $3)`, [i, `Note ${i}`, text])
+        await tx.exec(`RELEASE SAVEPOINT b_${i}`)
       }
-    })
+    }))
     results.replayTx = { groups, ms: replay.ms, blockedMs: replay.blockedMs, longestMs: replay.longestMs }
   }
 
@@ -316,15 +285,10 @@ async function openSecond(): Promise<any> {
     await db.waitReady
     return db
   }
-  if (mode === 'stock') {
-    const db = new PGliteWorker(new Worker('/worker-stock.js', { type: 'module' }), {
-      id: 'second',
-      meta: { fs: 'mem', name: 'second' },
-    } as any)
-    await db.waitReady
-    return db
-  }
-  const db = new DirectWorkerDb(new Worker('/worker-direct.js', { type: 'module' }), { fs: 'mem', name: 'second' })
+  const db = new PGliteWorker(new Worker('/worker-stock.js', { type: 'module' }), {
+    id: 'second',
+    meta: { fs: 'mem', name: 'second' },
+  } as any)
   await db.waitReady
   return db
 }

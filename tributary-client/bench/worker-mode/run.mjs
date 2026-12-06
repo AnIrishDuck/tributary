@@ -2,7 +2,7 @@
 /**
  * Worker-mode benchmark runner.
  *
- *   node bench/worker-mode/run.mjs [--throttle 4] [--fs mem,idb,enc] [--modes main,stock,direct,batch] [--runs 3]
+ *   node bench/worker-mode/run.mjs [--throttle 4] [--fs mem,idb,enc] [--modes main,stock,tributary] [--runs 3]
  *
  * Bundles the benchmark page with esbuild, then drives it in headless Chromium
  * via Playwright. Files are served through request interception — no server
@@ -43,7 +43,7 @@ const pgliteExternal = {
 }
 
 await build({
-  entryPoints: ['page.ts', 'e2e-page.ts', 'worker-stock.ts', 'worker-direct.ts', 'worker-tributary.ts'].map((f) => path.join(here, f)),
+  entryPoints: ['page.ts', 'e2e-page.ts', 'worker-stock.ts', 'worker-tributary.ts'].map((f) => path.join(here, f)),
   outdir,
   bundle: true,
   format: 'esm',
@@ -146,7 +146,7 @@ const metrics = [
   ['stream write p50 (ms)', (r) => r.full.streamWrite.p50],
   ['stream write p95 (ms)', (r) => r.full.streamWrite.p95],
   ['  longest main-thread freeze (ms)', (r) => r.full.streamWrite.longestMs],
-  ['1000-blob replay transaction (ms)', (r) => r.full.replayTx.ms],
+  ['1000-blob replay transaction driven from the tab (ms)', (r) => r.full.replayTx.ms],
   ['  longest main-thread freeze (ms)', (r) => r.full.replayTx.longestMs],
   ['stream.sync() of 201 blobs (ms)', (r) => r.full.syncReplay.ms],
   ['  longest main-thread freeze (ms)', (r) => r.full.syncReplay.longestMs],

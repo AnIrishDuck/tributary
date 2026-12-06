@@ -1,35 +1,42 @@
-# PGlite worker-mode benchmark
+# Worker-mode benchmark and browser tests
 
-Compares four ways of hosting PGlite, driving the real `TributaryClient` /
-`TributaryStream` code against a `FakeServer` in headless Chromium:
+Runs the real `TributaryClient` code against a `FakeServer` in headless
+Chromium, hosted three ways:
 
 | mode | what it is |
 |---|---|
-| `main` | PGlite on the main thread (what scribe-react ships today) |
-| `stock` | `PGliteWorker` from `@electric-sql/pglite/worker` |
-| `direct` | prototype bridge in this directory: one `postMessage` per API call |
-| `batch` | `direct`, plus non-interactive transactions sent as a single message |
+| `main` | PGlite and the client on the main thread (how scribe-react used to run) |
+| `stock` | client on the main thread, PGlite in `PGliteWorker` from `@electric-sql/pglite/worker` |
+| `tributary` | worker mode (`src/worker`): client, crypto and sync all in the worker |
 
-Run from `tributary-client/` (no server is started; files are served by
-Playwright request interception):
+Run from `tributary-client/`. No server is started; files are served through
+Playwright request interception.
 
 ```bash
 node bench/worker-mode/run.mjs --runs 3 --fs mem,enc
 ```
 
-Options: `--modes main,stock,direct,batch`, `--fs mem,idb,enc`, `--runs N`,
-`--throttle N`. Results land in `results/throttle<N>.{md,json}`.
+```bash
+node bench/worker-mode/e2e.mjs
+```
 
-## Caveats
+`run.mjs` options: `--modes main,stock,tributary`, `--fs mem,idb,enc`,
+`--runs N`, `--throttle N`. Results land in `results/throttle<N>.{md,json}`.
 
-- `--throttle` only slows the **main thread**. The attempt to apply CDP CPU
-  throttling to dedicated workers did not take effect, so `results/throttle4.md`
-  flatters every worker mode and is not a fair phone emulation. Use
-  `results/throttle1.md` for comparisons between modes.
-- `batch` mode emulates batching in the benchmark page (reads and the
-  replay-shaped transaction). `stream.sync()` and `stream.exec()` still use the
-  interactive transaction path in every mode.
-- `directWorker*.ts` is a prototype: no multi-tab coordination, no tests, and
-  only the `query` / `exec` / `transaction` subset of `PGliteInterface`.
-- The seed step for warm-start runs opens the database without
-  `relaxedDurability`; with it, `close()` straight after writes lost data.
+`e2e.mjs` opens several tabs on one encrypted database and checks sharing,
+cross-tab transactions, rollback when a tab dies mid-transaction, leader
+hand-over, and that a write made right before a clean close is persisted.
+
+If Playwright is installed outside the repo, point `NODE_PATH` at it.
+
+## Reading the results
+
+- "main thread frozen" / "longest freeze" come from a 4 ms timer chain on the
+  page; a gap means the UI could not have painted or handled input.
+- In `tributary` mode the sync replay is timed around a single call that does
+  all the work in the worker, so its freeze figure is the whole point.
+- The "replay transaction driven from the tab" row has no `tributary` entry:
+  worker mode never drives a sync from the tab.
+- `--throttle` only slows the **main thread**; CDP CPU throttling did not take
+  effect on dedicated workers. Throttled runs therefore flatter both worker
+  modes and are not a fair phone emulation.
