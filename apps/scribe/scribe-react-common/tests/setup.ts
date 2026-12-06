@@ -10,6 +10,20 @@ if (!URL.revokeObjectURL) {
   URL.revokeObjectURL = () => {}
 }
 
+// Polyfill Blob.arrayBuffer (missing from this jsdom version). Needed by
+// database snapshots: PGlite hands back and reads data directory tarballs
+// as Blobs.
+if (!Blob.prototype.arrayBuffer) {
+  Blob.prototype.arrayBuffer = function (this: Blob): Promise<ArrayBuffer> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsArrayBuffer(this)
+    })
+  }
+}
+
 // Polyfill HTMLCanvasElement 2D context and toBlob (jsdom lacks Canvas support).
 // Needed by generateThumbnail which renders images onto a <canvas>.
 HTMLCanvasElement.prototype.getContext = function () {

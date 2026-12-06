@@ -1,8 +1,8 @@
 /**
- * Browser-specific draft storage layer.
+ * App-side draft storage layer.
  *
  * All core draft logic lives in scribe-data. This module provides:
- * 1. A localStorage-backed DraftStore implementation
+ * 1. A DraftStore backed by the platform's storage (localStorage on the web)
  * 2. Convenience re-exports that bind every function to that store so that
  *    callers in scribe-react don't need to pass the store around.
  */
@@ -19,55 +19,26 @@ import {
   type Draft,
   type DraftSummary,
 } from 'scribe-data'
+import { getPlatform } from 'scribe-react-common/src/platform'
 
 // Re-export types so existing imports keep working.
 export type { Draft, DraftSummary, DraftStore }
 
 // ---------------------------------------------------------------------------
-// localStorage adapter
+// Platform storage adapter
 // ---------------------------------------------------------------------------
 
-class LocalStorageDraftStore implements DraftStore {
-  getItem(key: string): string | null {
-    try {
-      return localStorage.getItem(key)
-    } catch {
-      return null
-    }
-  }
-
-  setItem(key: string, value: string): void {
-    try {
-      localStorage.setItem(key, value)
-    } catch {
-      // localStorage may be full or unavailable
-    }
-  }
-
-  removeItem(key: string): void {
-    try {
-      localStorage.removeItem(key)
-    } catch {
-      // ignore
-    }
-  }
-
-  keys(): string[] {
-    try {
-      const result: string[] = []
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i)
-        if (key) result.push(key)
-      }
-      return result
-    } catch {
-      return []
-    }
-  }
+/**
+ * Delegates to the active platform's storage on every call, so a platform
+ * installed at startup (e.g. the native shell's durable storage) is picked up
+ * regardless of when this module was first imported.
+ */
+const store: DraftStore = {
+  getItem: (key) => getPlatform().storage.getItem(key),
+  setItem: (key, value) => getPlatform().storage.setItem(key, value),
+  removeItem: (key) => getPlatform().storage.removeItem(key),
+  keys: () => getPlatform().storage.keys(),
 }
-
-/** Singleton localStorage-backed store. */
-const store = new LocalStorageDraftStore()
 
 // ---------------------------------------------------------------------------
 // Bound convenience functions (same signatures as the old module)

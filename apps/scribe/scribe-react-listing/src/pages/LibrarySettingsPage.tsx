@@ -4,6 +4,7 @@ import { ClipboardDocumentIcon, BookmarkIcon, QuestionMarkCircleIcon, CheckIcon,
 import { useTributary } from 'scribe-react-common/src/context/tributaryContext'
 import { useSyncStatus } from 'scribe-react-common/src/context/syncStatusContext'
 import { useRouteContext } from 'scribe-react-common/src/context/routeContext'
+import { getPlatform } from 'scribe-react-common/src/platform'
 import { getLibraryDisplayName, getLibraryStats, getLibraryPlugins, setLibraryPlugins, LibraryStats, StreamStorageEstimate, PluginEntry } from 'scribe-data'
 import { AddPluginModal } from '../components/AddPluginModal'
 
@@ -134,7 +135,7 @@ const LibrarySettingsPage: React.FC<LibrarySettingsPageProps> = ({ prefix }) => 
         console.error('No write key found for library')
         return
       }
-      const url = `${window.location.origin}${window.location.pathname}#/?import&writeKey=${writeKey}`
+      const url = `${getPlatform().appBaseUrl}#/?import&writeKey=${writeKey}`
       await navigator.clipboard.writeText(url)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
@@ -144,7 +145,7 @@ const LibrarySettingsPage: React.FC<LibrarySettingsPageProps> = ({ prefix }) => 
   }
 
   const bookmarkletHref = useMemo(() => {
-    const base = window.location.origin + window.location.pathname
+    const base = getPlatform().appBaseUrl
     const notePath = routeCtx.buildPath('+note')
     // The bookmarklet composes markdown from the page title and URL, then opens
     // Scribe's +note route with the body pre-filled via a query parameter.

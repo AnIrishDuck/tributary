@@ -7,7 +7,8 @@ import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deri
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { getPGlite, closePGlite, wipeDatabase } from './db/persistence'
+import { openPGlite, closePGlite, wipeDatabase } from './db/persistence'
+import { getPlatform } from 'scribe-react-common/src/platform'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
@@ -16,9 +17,17 @@ import SetPasswordPage from './pages/SetPasswordPage'
 // The default auth options (persistSession, autoRefreshToken, detectSessionInUrl
 // all true) handle PWA lifecycle correctly — gotrue-js includes a built-in
 // visibilitychange listener that refreshes tokens when the tab resumes.
+//
+// On platforms where localStorage is not durable (the native shell), the
+// session is kept in the platform's storage instead.
 let supabaseAuth: SupabaseClient | null = null
 if (CONFIG.SUPABASE_PROJECT_URL && CONFIG.API_KEY) {
-  supabaseAuth = createSupabaseClient(CONFIG.SUPABASE_PROJECT_URL, CONFIG.API_KEY)
+  const platform = getPlatform()
+  supabaseAuth = createSupabaseClient(
+    CONFIG.SUPABASE_PROJECT_URL,
+    CONFIG.API_KEY,
+    platform.authSessionInStorage ? { auth: { storage: platform.storage } } : undefined
+  )
 }
 
 // Detect password recovery redirect before Supabase processes the hash.
@@ -70,7 +79,10 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
     // the relevant database.
     const baseDbName = accountDbName(session)
     const dbName = encryptionKey ? `${baseDbName}-encrypted` : baseDbName
-    const pglite = getPGlite(dbName, encryptionKey)
+
+    // On platforms with durable snapshots this also restores the database if
+    // IndexedDB has lost it, and keeps the snapshot up to date.
+    const pglite = await openPGlite(dbName, encryptionKey)
 
     return { client: new TributaryClient({ server, db: pglite }), server }
   })()
@@ -80,9 +92,10 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
 
 const router = createHashRouter(routes)
 
-// localStorage key for the persisted root seed.  The root seed is equivalent to
-// the signing private key — storing it in localStorage puts it on the same
-// trust boundary as the Supabase refresh token that's already there.
+// Storage key for the persisted root seed.  The root seed is equivalent to
+// the signing private key — storing it in the platform's storage (localStorage
+// on the web) puts it on the same trust boundary as the Supabase refresh token
+// that's already there.
 // Scoped per Supabase user ID so multiple accounts can coexist.
 const ROOT_SEED_STORAGE_PREFIX = 'scribe-root-seed'
 const LEGACY_ROOT_SEED_KEY = 'scribe-root-seed'
@@ -92,19 +105,20 @@ function rootSeedKey(userId: string | undefined): string {
 }
 
 function persistRootSeed(seed: Uint8Array, userId: string | undefined) {
-  localStorage.setItem(rootSeedKey(userId), base64url.encode(Buffer.from(seed)))
+  getPlatform().storage.setItem(rootSeedKey(userId), base64url.encode(Buffer.from(seed)))
 }
 
 function loadPersistedRootSeed(userId: string | undefined): Uint8Array | null {
   const key = rootSeedKey(userId)
-  let raw = localStorage.getItem(key)
+  const storage = getPlatform().storage
+  let raw = storage.getItem(key)
   if (!raw && userId) {
     // Migration: check the legacy unscoped key
-    raw = localStorage.getItem(LEGACY_ROOT_SEED_KEY)
+    raw = storage.getItem(LEGACY_ROOT_SEED_KEY)
     if (raw) {
       // Migrate to scoped key and remove legacy
-      localStorage.setItem(key, raw)
-      localStorage.removeItem(LEGACY_ROOT_SEED_KEY)
+      storage.setItem(key, raw)
+      storage.removeItem(LEGACY_ROOT_SEED_KEY)
     }
   }
   if (!raw) return null
@@ -112,7 +126,7 @@ function loadPersistedRootSeed(userId: string | undefined): Uint8Array | null {
 }
 
 function clearPersistedRootSeed(userId: string | undefined) {
-  localStorage.removeItem(rootSeedKey(userId))
+  getPlatform().storage.removeItem(rootSeedKey(userId))
 }
 
 // Check whether a Supabase session has exceeded the configurable expiry
@@ -186,7 +200,7 @@ function LoginScreen({ onLogin }: { onLogin: (result: LoginResult) => void }) {
     setError(null)
 
     const { error } = await supabaseAuth.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin + window.location.pathname,
+      redirectTo: getPlatform().appBaseUrl,
     })
     if (error) {
       setError(error.message)

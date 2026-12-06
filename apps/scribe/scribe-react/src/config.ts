@@ -16,6 +16,12 @@ export const CONFIG = {
   // Used for auth client to obtain JWTs for write access
   SUPABASE_PROJECT_URL: import.meta.env.VITE_SUPABASE_PROJECT_URL || undefined,
 
+  // Public URL of the web app, used as the base for links that leave the app
+  // (share links, password reset). Only needed where the app is not served
+  // from that URL itself, i.e. inside the native shell. On the web the
+  // current page's own URL is used.
+  PUBLIC_APP_URL: import.meta.env.VITE_PUBLIC_APP_URL || undefined,
+
   // Database name for IndexedDB persistence
   DB_NAME: 'scribe-db',
 
