@@ -93,6 +93,28 @@ export async function estimateQuota(): Promise<QuotaEstimate | null> {
 }
 
 /**
+ * Report whether this origin's storage is currently persistent, without
+ * requesting it.
+ *
+ * Returns `null` when the Storage API is unavailable (e.g. in Node/test
+ * environments, insecure contexts, or unsupported browsers).
+ */
+export async function isStoragePersistent(): Promise<boolean | null> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.persisted !== 'function'
+    ) {
+      return null
+    }
+    return await navigator.storage.persisted()
+  } catch {
+    return null
+  }
+}
+
+/**
  * Ask the browser to make this origin's storage persistent, so that the
  * local database (IndexedDB) is exempt from automatic eviction under
  * storage pressure.

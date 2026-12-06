@@ -10,7 +10,7 @@ export { TributaryBlob } from './tributaryBlob.js';
 export { SyncRequiredError } from './tributaryStream.js';
 export type { SyncStatus, SyncError } from './tributaryStream.js';
 export type { StreamStorageEstimate, QuotaEstimate } from './storage.js';
-export { estimateStreamStorageBytes, estimateQuota, requestPersistentStorage } from './storage.js';
+export { estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage } from './storage.js';
 export { computeHash } from './hashUtils.js';
 export { deriveAuthKey, deriveStreamSeed, deriveStorageKey } from './kdf.js';
 export { EncryptedIdbFs, createEncryptedIdbfs, encryptBlob, decryptBlob } from './encryptedIdbFs.js';

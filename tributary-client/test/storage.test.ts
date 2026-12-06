@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota, requestPersistentStorage } from '../src/index'
+import { createTestServer, createTestClient, estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage } from '../src/index'
 
 describe('estimateStreamStorageBytes', () => {
   it('returns zero for an empty schema', async () => {
@@ -167,5 +167,43 @@ describe('requestPersistentStorage', () => {
       },
     })
     expect(await requestPersistentStorage()).toBeNull()
+  })
+})
+
+describe('isStoragePersistent', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns null when navigator.storage is unavailable', async () => {
+    expect(await isStoragePersistent()).toBeNull()
+  })
+
+  it('reports the current state without requesting persistence', async () => {
+    let persistCalls = 0
+    const storage = {
+      persisted: async () => false,
+      persist: async () => {
+        persistCalls++
+        return true
+      },
+    }
+    vi.stubGlobal('navigator', { storage })
+    expect(await isStoragePersistent()).toBe(false)
+    expect(persistCalls).toBe(0)
+
+    vi.stubGlobal('navigator', { storage: { persisted: async () => true } })
+    expect(await isStoragePersistent()).toBe(true)
+  })
+
+  it('returns null when the check throws', async () => {
+    vi.stubGlobal('navigator', {
+      storage: {
+        persisted: async () => {
+          throw new Error('SecurityError')
+        },
+      },
+    })
+    expect(await isStoragePersistent()).toBeNull()
   })
 })
