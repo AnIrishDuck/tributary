@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
-import { EncryptedIdbFs } from '../../src/encryptedIdbFs'
+import { EncryptedIdbFs, FlushOnCloseIdbFs } from '../../src/encryptedIdbFs'
 
 /** Build a PGlite for the requested storage. Shared by main thread and workers. */
 export function makeDb(opts: { fs: string; name: string; key?: Uint8Array; durable?: boolean }): PGlite {
@@ -10,7 +10,7 @@ export function makeDb(opts: { fs: string; name: string; key?: Uint8Array; durab
     return new PGlite({ fs: new EncryptedIdbFs(opts.name, opts.key!) as any, relaxedDurability })
   }
   if (opts.fs === 'idb') {
-    return new PGlite({ dataDir: `idb://${opts.name}`, relaxedDurability })
+    return new PGlite({ fs: new FlushOnCloseIdbFs(opts.name) as any, relaxedDurability })
   }
   return new PGlite()
 }

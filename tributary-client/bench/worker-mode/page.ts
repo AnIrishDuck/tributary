@@ -2,7 +2,8 @@
  * Benchmark page. Runs the real TributaryClient / TributaryStream code paths
  * against a FakeServer, with the PGlite instance hosted according to ?mode=.
  *
- *   mode   = main | stock | direct | batch
+ *   mode   = main | stock | direct | batch | tributary
+ *            (tributary = the shipped worker mode: client, crypto and sync all in the worker)
  *   fs     = mem | idb | enc
  *   phase  = full (default) | seed | warm
  */
@@ -13,6 +14,7 @@ import { TributaryClient } from '../../src/tributaryClient'
 import { FakeServer } from '../../src/fakeServer'
 import { makeDb } from './makeDb'
 import { DirectWorkerDb } from './directWorkerClient'
+import { connectTributaryWorker } from '../../src/worker/remote'
 
 const qs = new URLSearchParams(location.search)
 const mode = qs.get('mode') ?? 'main'
@@ -136,7 +138,67 @@ function readVia(db: any, stream: any) {
 
 const body = (i: number) => `# Note ${i}\n\n` + 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(36)
 
+/** The shipped worker mode, driven only through the public remote API. */
+async function runTributary() {
+  const results: Record<string, any> = { mode, fs: fsKind, phase }
+  const worker = new Worker('/worker-tributary.js', { type: 'module' })
+  let remote!: ReturnType<typeof connectTributaryWorker>
+  const start = await timed(async () => {
+    remote = connectTributaryWorker(worker, {
+      name: DB_NAME,
+      config: { fs: fsKind, key: STORAGE_KEY, durable: phase === 'seed' },
+    })
+    await remote.client.list()
+  })
+  results.startup = { ms: start.ms, sinceNavMs: Math.round(performance.now()), blockedMs: start.blockedMs, longestMs: start.longestMs }
+
+  if (phase === 'warm') {
+    const first = await timed(() => remote.call('bench.exec', `SELECT count(*)::int AS c, sum(length(body))::int AS bytes FROM seed.note`, []))
+    results.warmFirstRead = { ms: first.ms, rows: first.value.rows[0] }
+    await remote.close()
+    return results
+  }
+  if (phase === 'seed') {
+    await remote.call('bench.exec', `CREATE SCHEMA seed; CREATE TABLE seed.note (id int primary key, title text, body text)`)
+    const rows = 2000 * N
+    for (let off = 0; off < rows; off += 500) {
+      await remote.call(
+        'bench.exec',
+        `INSERT INTO seed.note SELECT g, 'Note ' || g, repeat(md5(g::text), 64) FROM generate_series($1::int, $2::int) g`,
+        [off, off + 499],
+      )
+    }
+    results.seedRows = rows
+    await remote.close()
+    return results
+  }
+
+  const keyPair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3))
+  const privateKey = base64url.encode(Buffer.from(keyPair.secretKey))
+  const stream = await remote.client.addWriteKey('bench', privateKey)
+
+  await stream.exec(`CREATE TABLE note (id int primary key, title text, body text)`)
+  const WRITES = 200 * N
+  results.streamWrite = await series(WRITES, (i) =>
+    stream.exec(`INSERT INTO note (id, title, body) VALUES ($1, $2, $3)`, [i, `Note ${i}`, body(i)]),
+  )
+  results.streamRead = await series(300, (i) => stream.query(`SELECT id, title, body FROM note WHERE id = $1`, [i % WRITES]))
+  results.screenLoad25 = await series(20, (i) =>
+    Promise.all(Array.from({ length: 25 }, (_, k) => stream.query(`SELECT id, title FROM note WHERE id = $1`, [(i * 25 + k) % WRITES]))),
+  )
+  results.bigRead = await series(10, () => stream.query(`SELECT id, title, body FROM note`))
+  results.hugeRead = await series(5, () => stream.local().query(`SELECT g AS id, repeat(md5(g::text), 64) AS body FROM generate_series(1, 2500) g`))
+
+  // A second device replays every blob — entirely inside the worker.
+  const sync = await timed(() => remote.call('bench.syncReplay', privateKey))
+  results.syncReplay = { blobs: WRITES + 1, ms: sync.ms, workerMs: Math.round(sync.value.ms), blockedMs: sync.blockedMs, longestMs: sync.longestMs, rows: sync.value.rows }
+
+  await remote.close()
+  return results
+}
+
 async function run() {
+  if (mode === 'tributary') return runTributary()
   const results: Record<string, any> = { mode, fs: fsKind, phase }
 
   // ── Startup ────────────────────────────────────────────────────────────

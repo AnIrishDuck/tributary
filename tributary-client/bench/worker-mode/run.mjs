@@ -26,7 +26,7 @@ const args = Object.fromEntries(
 )
 const throttle = Number(args.throttle ?? 1)
 const fsKinds = (args.fs ?? 'mem,enc').split(',')
-const modes = (args.modes ?? 'main,stock,direct,batch').split(',')
+const modes = (args.modes ?? 'main,stock,tributary').split(',')
 const runs = Number(args.runs ?? 3)
 const scale = Number(args.n ?? 1)
 
@@ -43,7 +43,7 @@ const pgliteExternal = {
 }
 
 await build({
-  entryPoints: ['page.ts', 'worker-stock.ts', 'worker-direct.ts'].map((f) => path.join(here, f)),
+  entryPoints: ['page.ts', 'e2e-page.ts', 'worker-stock.ts', 'worker-direct.ts', 'worker-tributary.ts'].map((f) => path.join(here, f)),
   outdir,
   bundle: true,
   format: 'esm',
@@ -164,6 +164,7 @@ for (const fs of fsKinds) {
     report += `| ${label} | ${cells.join(' | ')} |\n`
   }
 }
+if (runs === 0) process.exit(0) // build only
 await mkdir(path.join(here, 'results'), { recursive: true })
 const tag = `throttle${throttle}`
 await writeFile(path.join(here, 'results', `${tag}.json`), JSON.stringify(all, null, 2))

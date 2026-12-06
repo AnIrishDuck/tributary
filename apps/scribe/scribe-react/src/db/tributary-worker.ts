@@ -4,7 +4,7 @@ import { Buffer } from 'buffer'
 ;(globalThis as unknown as { Buffer: typeof Buffer }).Buffer = Buffer
 
 import { PGlite } from '@electric-sql/pglite'
-import { EncryptedIdbFs, TributaryServer, serveTributaryWorker } from 'tributary-client'
+import { EncryptedIdbFs, FlushOnCloseIdbFs, TributaryServer, serveTributaryWorker } from 'tributary-client'
 import { hostSyncLoop } from 'scribe-react-sync/src/workerSync'
 import { AUTH_REFRESH_NEEDED, AUTH_SET_TOKEN, type ScribeWorkerConfig } from './workerConfig'
 
@@ -29,7 +29,8 @@ serveTributaryWorker<ScribeWorkerConfig>(({ name, config }) => {
         relaxedDurability: true,
       })
     : new PGlite({
-        dataDir: `idb://${name}`,
+        // Same on-disk layout as `idb://${name}`, plus a flush on close.
+        fs: new FlushOnCloseIdbFs(name) as any,
         relaxedDurability: true,
       })
 
