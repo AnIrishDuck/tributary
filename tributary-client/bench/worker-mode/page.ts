@@ -101,7 +101,7 @@ async function series(count: number, fn: (i: number) => Promise<unknown>) {
 }
 
 async function openDb(): Promise<any> {
-  const opts = { fs: fsKind, name: DB_NAME, key: STORAGE_KEY }
+  const opts = { fs: fsKind, name: DB_NAME, key: STORAGE_KEY, durable: phase === 'seed' }
   if (mode === 'main') {
     const db = makeDb(opts)
     await db.waitReady
