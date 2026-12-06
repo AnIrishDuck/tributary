@@ -1,5 +1,1013 @@
 [
   {
+    "fs": "mem",
+    "mode": "main",
+    "run": 0,
+    "full": {
+      "mode": "main",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1384.1,
+        "sinceNavMs": 1450,
+        "blockedMs": 1116,
+        "longestMs": 1166
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 1,
+        "mean": 0.38,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 12,
+        "p95": 16.2,
+        "mean": 11.97,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 24
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.6,
+        "p95": 2.6,
+        "mean": 0.94,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 14.9,
+        "p95": 20,
+        "mean": 14.92,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 21
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.5,
+        "p95": 3.7,
+        "mean": 2.61,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 21.6,
+        "p95": 54,
+        "mean": 25.76,
+        "msgsPerOp": 0,
+        "blockedMs": 4,
+        "longestMs": 54
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 379.8,
+        "blockedMs": 330,
+        "longestMs": 380
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 96.7,
+        "blockedMs": 47,
+        "longestMs": 97,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "main",
+    "run": 1,
+    "full": {
+      "mode": "main",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1153.2,
+        "sinceNavMs": 1201,
+        "blockedMs": 901,
+        "longestMs": 951
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.2,
+        "p95": 1.2,
+        "mean": 0.33,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 12.5,
+        "p95": 16.9,
+        "mean": 12.53,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 23
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.5,
+        "p95": 1,
+        "mean": 0.56,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 12,
+        "p95": 19.2,
+        "mean": 12.8,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.2,
+        "p95": 2.6,
+        "mean": 2.19,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 18,
+        "p95": 29.8,
+        "mean": 20.26,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 30
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 440,
+        "blockedMs": 390,
+        "longestMs": 440
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 105,
+        "blockedMs": 55,
+        "longestMs": 105,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "main",
+    "run": 2,
+    "full": {
+      "mode": "main",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1218.4,
+        "sinceNavMs": 1279,
+        "blockedMs": 972,
+        "longestMs": 1022
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 1,
+        "mean": 0.41,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 15.9,
+        "p95": 21.9,
+        "mean": 15.67,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 30
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.6,
+        "p95": 1,
+        "mean": 0.66,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 15.6,
+        "p95": 22.6,
+        "mean": 16.39,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 23
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.5,
+        "p95": 7.2,
+        "mean": 3.28,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 20.2,
+        "p95": 80.4,
+        "mean": 32.64,
+        "msgsPerOp": 0,
+        "blockedMs": 31,
+        "longestMs": 81
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 484.6,
+        "blockedMs": 435,
+        "longestMs": 485
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 132.1,
+        "blockedMs": 82,
+        "longestMs": 132,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "stock",
+    "run": 0,
+    "full": {
+      "mode": "stock",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1436.3,
+        "sinceNavMs": 1499,
+        "blockedMs": 0,
+        "longestMs": 12
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 5.8,
+        "p95": 10,
+        "mean": 6.42,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 26.6,
+        "p95": 35.2,
+        "mean": 27.5,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 23
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 9.6,
+        "p95": 13.3,
+        "mean": 10.27,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 18
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 211.8,
+        "p95": 260.4,
+        "mean": 210.63,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 12.6,
+        "p95": 13.9,
+        "mean": 12.71,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 50.9,
+        "p95": 71.8,
+        "mean": 53.38,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 16
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 5602.4,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1135.2,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "stock",
+    "run": 1,
+    "full": {
+      "mode": "stock",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1307,
+        "sinceNavMs": 1356,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 3.8,
+        "p95": 5.6,
+        "mean": 4.02,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 23.6,
+        "p95": 29.6,
+        "mean": 23.96,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 20
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 8.1,
+        "p95": 10.8,
+        "mean": 8.56,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 198.9,
+        "p95": 269.5,
+        "mean": 205.01,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 17
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 13.9,
+        "p95": 17,
+        "mean": 13.68,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 51.1,
+        "p95": 69.4,
+        "mean": 54.84,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 8320.1,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1733.5,
+        "blockedMs": 0,
+        "longestMs": 16,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "stock",
+    "run": 2,
+    "full": {
+      "mode": "stock",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1392.5,
+        "sinceNavMs": 1457,
+        "blockedMs": 0,
+        "longestMs": 12
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 4.9,
+        "p95": 7.3,
+        "mean": 5.19,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 25.6,
+        "p95": 35.2,
+        "mean": 26.31,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 24
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 7.6,
+        "p95": 9.7,
+        "mean": 8.03,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 14
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 192.1,
+        "p95": 239.2,
+        "mean": 198.26,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 10.4,
+        "p95": 19.2,
+        "mean": 11.44,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 46.5,
+        "p95": 60.2,
+        "mean": 49.26,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 5532.3,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1159.5,
+        "blockedMs": 0,
+        "longestMs": 19,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "direct",
+    "run": 0,
+    "full": {
+      "mode": "direct",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1158.6,
+        "sinceNavMs": 1209,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.4,
+        "p95": 1.6,
+        "mean": 0.51,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 11.8,
+        "p95": 16.4,
+        "mean": 12.21,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 1,
+        "p95": 1.5,
+        "mean": 1.02,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 22.5,
+        "p95": 29.4,
+        "mean": 22.62,
+        "msgsPerOp": 100,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3,
+        "p95": 4.4,
+        "mean": 3.16,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 30.3,
+        "p95": 40.6,
+        "mean": 32.42,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 753.1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 214.9,
+        "blockedMs": 0,
+        "longestMs": 16,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "direct",
+    "run": 1,
+    "full": {
+      "mode": "direct",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1244.3,
+        "sinceNavMs": 1296,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.4,
+        "p95": 1.3,
+        "mean": 0.51,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 15.9,
+        "p95": 23,
+        "mean": 16.14,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 26
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.9,
+        "p95": 1.4,
+        "mean": 0.95,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 20.2,
+        "p95": 26.4,
+        "mean": 21.1,
+        "msgsPerOp": 100,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.9,
+        "p95": 3.5,
+        "mean": 2.94,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 27.8,
+        "p95": 35.7,
+        "mean": 30.02,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 717.1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 173.6,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "direct",
+    "run": 2,
+    "full": {
+      "mode": "direct",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1198.4,
+        "sinceNavMs": 1250,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 1.3,
+        "mean": 0.46,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 10.9,
+        "p95": 15.8,
+        "mean": 11.32,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 22
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.9,
+        "p95": 1.4,
+        "mean": 0.98,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 21.7,
+        "p95": 32.3,
+        "mean": 22.48,
+        "msgsPerOp": 100,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3.6,
+        "p95": 4.8,
+        "mean": 3.73,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 28.7,
+        "p95": 52.4,
+        "mean": 33.44,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 719.6,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 178,
+        "blockedMs": 0,
+        "longestMs": 20,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "batch",
+    "run": 0,
+    "full": {
+      "mode": "batch",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1318.4,
+        "sinceNavMs": 1379,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.6,
+        "p95": 1.7,
+        "mean": 0.71,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 13.9,
+        "p95": 19.9,
+        "mean": 14.52,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 24
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.7,
+        "p95": 1.1,
+        "mean": 0.77,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 14.1,
+        "p95": 24,
+        "mean": 14.8,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.7,
+        "p95": 5.7,
+        "mean": 3.28,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 27.9,
+        "p95": 50.3,
+        "mean": 32.08,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 395.7,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 167,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "batch",
+    "run": 1,
+    "full": {
+      "mode": "batch",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1203.9,
+        "sinceNavMs": 1256,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 1.3,
+        "mean": 0.46,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 13,
+        "p95": 20,
+        "mean": 13.7,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 29
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.6,
+        "p95": 1,
+        "mean": 0.66,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 13.3,
+        "p95": 16.7,
+        "mean": 13.81,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.9,
+        "p95": 5.8,
+        "mean": 3.34,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 32.1,
+        "p95": 64.6,
+        "mean": 37.24,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 422,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 206.3,
+        "blockedMs": 0,
+        "longestMs": 13,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
+    "fs": "mem",
+    "mode": "batch",
+    "run": 2,
+    "full": {
+      "mode": "batch",
+      "fs": "mem",
+      "phase": "full",
+      "startup": {
+        "ms": 1272.9,
+        "sinceNavMs": 1329,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.6,
+        "p95": 1.9,
+        "mean": 0.76,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 14.5,
+        "p95": 21.8,
+        "mean": 15.15,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 26
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.9,
+        "p95": 1.4,
+        "mean": 0.94,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 14.1,
+        "p95": 27.9,
+        "mean": 15.82,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3.2,
+        "p95": 6,
+        "mean": 3.55,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 28,
+        "p95": 52.7,
+        "mean": 33.86,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 421.1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 170.1,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": null
+  },
+  {
     "fs": "enc",
     "mode": "main",
     "run": 0,
@@ -8,74 +1016,276 @@
       "fs": "enc",
       "phase": "full",
       "startup": {
-        "ms": 1265.6,
-        "sinceNavMs": 1330,
-        "blockedMs": 941,
-        "longestMs": 964
+        "ms": 1114.1,
+        "sinceNavMs": 1163,
+        "blockedMs": 861,
+        "longestMs": 893
       },
       "rawSelect1": {
         "n": 200,
         "p50": 0.2,
         "p95": 0.9,
-        "mean": 0.36,
+        "mean": 0.35,
         "msgsPerOp": 0,
-        "blockedMs": 217,
-        "longestMs": 267
+        "blockedMs": 214,
+        "longestMs": 264
       },
       "streamWrite": {
         "n": 200,
-        "p50": 12,
-        "p95": 18.6,
-        "mean": 12.54,
+        "p50": 11.7,
+        "p95": 14.8,
+        "mean": 11.47,
         "msgsPerOp": 0,
         "blockedMs": 0,
-        "longestMs": 25
+        "longestMs": 18
       },
       "streamRead": {
         "n": 300,
         "p50": 0.6,
         "p95": 1,
-        "mean": 0.63,
+        "mean": 0.6,
         "msgsPerOp": 0,
         "blockedMs": 0,
         "longestMs": 5
       },
       "screenLoad25": {
         "n": 20,
-        "p50": 14.2,
-        "p95": 23,
-        "mean": 16.01,
+        "p50": 18.3,
+        "p95": 27.6,
+        "mean": 18.93,
         "msgsPerOp": 0,
         "blockedMs": 0,
-        "longestMs": 28
+        "longestMs": 30
       },
       "bigRead": {
         "n": 10,
-        "p50": 2.3,
-        "p95": 7.9,
-        "mean": 3,
+        "p50": 3.4,
+        "p95": 5.5,
+        "mean": 3.28,
         "msgsPerOp": 0,
         "blockedMs": 0,
-        "longestMs": 12
+        "longestMs": 10
       },
       "hugeRead": {
         "n": 5,
-        "p50": 17.8,
-        "p95": 22.2,
-        "mean": 18.48,
+        "p50": 21.2,
+        "p95": 40.7,
+        "mean": 24.32,
         "msgsPerOp": 0,
         "blockedMs": 0,
-        "longestMs": 23
+        "longestMs": 41
       },
       "replayTx": {
         "groups": 1000,
-        "ms": 433.5,
+        "ms": 440,
+        "blockedMs": 390,
+        "longestMs": 440
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 90.9,
+        "blockedMs": 41,
+        "longestMs": 91,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "main",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 715.2,
+        "sinceNavMs": 764,
+        "blockedMs": 271,
+        "longestMs": 203
+      },
+      "warmFirstRead": {
+        "ms": 25.3,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "main",
+    "run": 1,
+    "full": {
+      "mode": "main",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1166.1,
+        "sinceNavMs": 1212,
+        "blockedMs": 889,
+        "longestMs": 926
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 1.2,
+        "mean": 0.48,
+        "msgsPerOp": 0,
+        "blockedMs": 242,
+        "longestMs": 292
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 11.9,
+        "p95": 15.2,
+        "mean": 11.61,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.5,
+        "p95": 1,
+        "mean": 0.59,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 12.4,
+        "p95": 15.6,
+        "mean": 12.56,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 25
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.1,
+        "p95": 2.4,
+        "mean": 2.11,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 17.1,
+        "p95": 55.2,
+        "mean": 25.32,
+        "msgsPerOp": 0,
+        "blockedMs": 6,
+        "longestMs": 56
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 406.1,
+        "blockedMs": 356,
+        "longestMs": 406
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 93.3,
+        "blockedMs": 43,
+        "longestMs": 93,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "main",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 728.5,
+        "sinceNavMs": 776,
+        "blockedMs": 293,
+        "longestMs": 222
+      },
+      "warmFirstRead": {
+        "ms": 26.3,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "main",
+    "run": 2,
+    "full": {
+      "mode": "main",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1249.7,
+        "sinceNavMs": 1308,
+        "blockedMs": 937,
+        "longestMs": 974
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 0.9,
+        "mean": 0.4,
+        "msgsPerOp": 0,
+        "blockedMs": 232,
+        "longestMs": 282
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 12.4,
+        "p95": 16.9,
+        "mean": 12.57,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 20
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.5,
+        "p95": 1,
+        "mean": 0.57,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 12.1,
+        "p95": 15.4,
+        "mean": 12.55,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 25
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.2,
+        "p95": 5.9,
+        "mean": 2.66,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 16.6,
+        "p95": 20.8,
+        "mean": 17.48,
+        "msgsPerOp": 0,
+        "blockedMs": 0,
+        "longestMs": 21
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 434,
         "blockedMs": 384,
         "longestMs": 434
       },
       "syncReplay": {
         "blobs": 201,
-        "ms": 97,
+        "ms": 96.4,
         "blockedMs": 47,
         "longestMs": 97,
         "rows": 200
@@ -86,13 +1296,316 @@
       "fs": "enc",
       "phase": "warm",
       "startup": {
-        "ms": 832.1,
-        "sinceNavMs": 885,
-        "blockedMs": 350,
-        "longestMs": 228
+        "ms": 757.5,
+        "sinceNavMs": 811,
+        "blockedMs": 282,
+        "longestMs": 207
       },
       "warmFirstRead": {
-        "ms": 30.7,
+        "ms": 26.2,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "stock",
+    "run": 0,
+    "full": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1472.2,
+        "sinceNavMs": 1523,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 6.7,
+        "p95": 10.5,
+        "mean": 6.52,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 45.4,
+        "p95": 57.5,
+        "mean": 46.44,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 18.5,
+        "p95": 25.1,
+        "mean": 19.22,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 446.7,
+        "p95": 516.4,
+        "mean": 435.86,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 22.5,
+        "p95": 31.3,
+        "mean": 22.61,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 54.3,
+        "p95": 81.2,
+        "mean": 62.76,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 13388.7,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1680.1,
+        "blockedMs": 0,
+        "longestMs": 18,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 1035.1,
+        "sinceNavMs": 1106,
+        "blockedMs": 0,
+        "longestMs": 12
+      },
+      "warmFirstRead": {
+        "ms": 28.1,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "stock",
+    "run": 1,
+    "full": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1619.7,
+        "sinceNavMs": 1675,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 7.9,
+        "p95": 11.4,
+        "mean": 7.8,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 45,
+        "p95": 60,
+        "mean": 46.45,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 20
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 16.7,
+        "p95": 25,
+        "mean": 17.27,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 330.4,
+        "p95": 466.5,
+        "mean": 348.32,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 17
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 17.3,
+        "p95": 23.9,
+        "mean": 17.24,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 50.1,
+        "p95": 59.6,
+        "mean": 51.56,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 17
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 9514.9,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1098.6,
+        "blockedMs": 0,
+        "longestMs": 16,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 952.5,
+        "sinceNavMs": 1009,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "warmFirstRead": {
+        "ms": 29.3,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "stock",
+    "run": 2,
+    "full": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1481.3,
+        "sinceNavMs": 1539,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 6.7,
+        "p95": 11.2,
+        "mean": 6.67,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 44.3,
+        "p95": 55.1,
+        "mean": 44.35,
+        "msgsPerOp": 49,
+        "blockedMs": 0,
+        "longestMs": 19
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 13.6,
+        "p95": 18.4,
+        "mean": 14.22,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 321.7,
+        "p95": 417.3,
+        "mean": 342.59,
+        "msgsPerOp": 875,
+        "blockedMs": 0,
+        "longestMs": 15
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 15.7,
+        "p95": 21.2,
+        "mean": 16.08,
+        "msgsPerOp": 35,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 47.1,
+        "p95": 60.7,
+        "mean": 50.8,
+        "msgsPerOp": 14,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 11619.2,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 1680.5,
+        "blockedMs": 0,
+        "longestMs": 19,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "stock",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 1039.6,
+        "sinceNavMs": 1095,
+        "blockedMs": 0,
+        "longestMs": 12
+      },
+      "warmFirstRead": {
+        "ms": 44.6,
         "rows": {
           "c": 2000,
           "bytes": 4096000
@@ -109,43 +1622,43 @@
       "fs": "enc",
       "phase": "full",
       "startup": {
-        "ms": 1700.8,
-        "sinceNavMs": 1762,
+        "ms": 1577,
+        "sinceNavMs": 1636,
         "blockedMs": 0,
-        "longestMs": 12
+        "longestMs": 11
       },
       "rawSelect1": {
         "n": 200,
-        "p50": 0.5,
-        "p95": 2.2,
-        "mean": 0.88,
+        "p50": 0.4,
+        "p95": 2.7,
+        "mean": 0.83,
         "msgsPerOp": 1,
         "blockedMs": 0,
-        "longestMs": 5
+        "longestMs": 8
       },
       "streamWrite": {
         "n": 200,
-        "p50": 17,
-        "p95": 29,
-        "mean": 17.63,
+        "p50": 19.6,
+        "p95": 29.5,
+        "mean": 20.07,
         "msgsPerOp": 5,
         "blockedMs": 0,
-        "longestMs": 27
+        "longestMs": 26
       },
       "streamRead": {
         "n": 300,
-        "p50": 0.9,
-        "p95": 1.8,
-        "mean": 1.08,
+        "p50": 1.1,
+        "p95": 2,
+        "mean": 1.29,
         "msgsPerOp": 4,
         "blockedMs": 0,
-        "longestMs": 6
+        "longestMs": 5
       },
       "screenLoad25": {
         "n": 20,
-        "p50": 25.2,
-        "p95": 32.1,
-        "mean": 25.24,
+        "p50": 25.7,
+        "p95": 35.8,
+        "mean": 26.6,
         "msgsPerOp": 100,
         "blockedMs": 0,
         "longestMs": 5
@@ -153,30 +1666,30 @@
       "bigRead": {
         "n": 10,
         "p50": 3.5,
-        "p95": 6.7,
-        "mean": 3.85,
+        "p95": 5.8,
+        "mean": 3.54,
         "msgsPerOp": 4,
         "blockedMs": 0,
-        "longestMs": 5
+        "longestMs": 4
       },
       "hugeRead": {
         "n": 5,
-        "p50": 35.3,
-        "p95": 59.3,
-        "mean": 38.48,
+        "p50": 32.9,
+        "p95": 50.2,
+        "mean": 37.02,
         "msgsPerOp": 1,
         "blockedMs": 0,
-        "longestMs": 12
+        "longestMs": 18
       },
       "replayTx": {
         "groups": 1000,
-        "ms": 813.7,
+        "ms": 806.7,
         "blockedMs": 0,
         "longestMs": 6
       },
       "syncReplay": {
         "blobs": 201,
-        "ms": 309.2,
+        "ms": 189.5,
         "blockedMs": 0,
         "longestMs": 16,
         "rows": 200
@@ -187,13 +1700,518 @@
       "fs": "enc",
       "phase": "warm",
       "startup": {
-        "ms": 885.3,
-        "sinceNavMs": 940,
+        "ms": 802.9,
+        "sinceNavMs": 854,
         "blockedMs": 0,
         "longestMs": 10
       },
       "warmFirstRead": {
-        "ms": 34.2,
+        "ms": 111.8,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "direct",
+    "run": 1,
+    "full": {
+      "mode": "direct",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1428.5,
+        "sinceNavMs": 1478,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.4,
+        "p95": 2.2,
+        "mean": 0.72,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 18.8,
+        "p95": 30.9,
+        "mean": 19.75,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 29
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 1.2,
+        "p95": 2.4,
+        "mean": 1.5,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 19.3,
+        "p95": 25.9,
+        "mean": 20.2,
+        "msgsPerOp": 100,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 2.9,
+        "p95": 7,
+        "mean": 3.53,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 29.2,
+        "p95": 63.6,
+        "mean": 36.14,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 899.6,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 157.2,
+        "blockedMs": 0,
+        "longestMs": 13,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "direct",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 847.5,
+        "sinceNavMs": 904,
+        "blockedMs": 0,
+        "longestMs": 12
+      },
+      "warmFirstRead": {
+        "ms": 120.1,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "direct",
+    "run": 2,
+    "full": {
+      "mode": "direct",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1566,
+        "sinceNavMs": 1617,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.4,
+        "p95": 2.8,
+        "mean": 0.75,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 21.7,
+        "p95": 34.1,
+        "mean": 21.73,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 28
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 1.3,
+        "p95": 2.5,
+        "mean": 1.46,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 25.9,
+        "p95": 35.5,
+        "mean": 26,
+        "msgsPerOp": 100,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3.3,
+        "p95": 9.1,
+        "mean": 4.09,
+        "msgsPerOp": 4,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 33.2,
+        "p95": 97.2,
+        "mean": 44.38,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 23
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 891.9,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 204.4,
+        "blockedMs": 0,
+        "longestMs": 13,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "direct",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 916.5,
+        "sinceNavMs": 977,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "warmFirstRead": {
+        "ms": 41.2,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "batch",
+    "run": 0,
+    "full": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1578.1,
+        "sinceNavMs": 1635,
+        "blockedMs": 0,
+        "longestMs": 11
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.4,
+        "p95": 2.5,
+        "mean": 0.72,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 17.2,
+        "p95": 28.8,
+        "mean": 17.98,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 30
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.7,
+        "p95": 1,
+        "mean": 0.79,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 16.3,
+        "p95": 19,
+        "mean": 16.37,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3,
+        "p95": 6,
+        "mean": 3.29,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 31.2,
+        "p95": 43.6,
+        "mean": 31.92,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 394.4,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 172.6,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 793.6,
+        "sinceNavMs": 844,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "warmFirstRead": {
+        "ms": 95.1,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "batch",
+    "run": 1,
+    "full": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1188.1,
+        "sinceNavMs": 1238,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.3,
+        "p95": 2.2,
+        "mean": 0.59,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 17.1,
+        "p95": 27.7,
+        "mean": 17.68,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 25
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.7,
+        "p95": 1.2,
+        "mean": 0.85,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 16.9,
+        "p95": 23.2,
+        "mean": 17.46,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3,
+        "p95": 5.2,
+        "mean": 3.17,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 26.9,
+        "p95": 52.3,
+        "mean": 34.52,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 7
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 437.8,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 170.9,
+        "blockedMs": 0,
+        "longestMs": 14,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 757.8,
+        "sinceNavMs": 806,
+        "blockedMs": 0,
+        "longestMs": 10
+      },
+      "warmFirstRead": {
+        "ms": 111.3,
+        "rows": {
+          "c": 2000,
+          "bytes": 4096000
+        }
+      }
+    }
+  },
+  {
+    "fs": "enc",
+    "mode": "batch",
+    "run": 2,
+    "full": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "full",
+      "startup": {
+        "ms": 1481.8,
+        "sinceNavMs": 1527,
+        "blockedMs": 0,
+        "longestMs": 8
+      },
+      "rawSelect1": {
+        "n": 200,
+        "p50": 0.5,
+        "p95": 2.2,
+        "mean": 0.92,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "streamWrite": {
+        "n": 200,
+        "p50": 19.9,
+        "p95": 31.7,
+        "mean": 20.41,
+        "msgsPerOp": 5,
+        "blockedMs": 0,
+        "longestMs": 30
+      },
+      "streamRead": {
+        "n": 300,
+        "p50": 0.9,
+        "p95": 1.5,
+        "mean": 1.01,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "screenLoad25": {
+        "n": 20,
+        "p50": 15.7,
+        "p95": 21.6,
+        "mean": 16.13,
+        "msgsPerOp": 25,
+        "blockedMs": 0,
+        "longestMs": 4
+      },
+      "bigRead": {
+        "n": 10,
+        "p50": 3.1,
+        "p95": 5.9,
+        "mean": 3.45,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 5
+      },
+      "hugeRead": {
+        "n": 5,
+        "p50": 34.5,
+        "p95": 59.1,
+        "mean": 37.22,
+        "msgsPerOp": 1,
+        "blockedMs": 0,
+        "longestMs": 14
+      },
+      "replayTx": {
+        "groups": 1000,
+        "ms": 432.5,
+        "blockedMs": 0,
+        "longestMs": 6
+      },
+      "syncReplay": {
+        "blobs": 201,
+        "ms": 200.8,
+        "blockedMs": 0,
+        "longestMs": 16,
+        "rows": 200
+      }
+    },
+    "warm": {
+      "mode": "batch",
+      "fs": "enc",
+      "phase": "warm",
+      "startup": {
+        "ms": 818.7,
+        "sinceNavMs": 872,
+        "blockedMs": 0,
+        "longestMs": 9
+      },
+      "warmFirstRead": {
+        "ms": 120.1,
         "rows": {
           "c": 2000,
           "bytes": 4096000
