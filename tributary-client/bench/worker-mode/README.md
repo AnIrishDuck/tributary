@@ -33,8 +33,9 @@ If Playwright is installed outside the repo, point `NODE_PATH` at it.
 
 - "main thread frozen" / "longest freeze" come from a 4 ms timer chain on the
   page; a gap means the UI could not have painted or handled input.
-- In `tributary` mode the sync replay is timed around a single call that does
-  all the work in the worker, so its freeze figure is the whole point.
+- In `tributary` mode the sync replay runs entirely in the worker; the time
+  shown is measured there around `stream.sync()` itself (the page-side figure
+  in the JSON also includes starting a second database for the replay).
 - The "replay transaction driven from the tab" row has no `tributary` entry:
   worker mode never drives a sync from the tab.
 - `--throttle` only slows the **main thread**; CDP CPU throttling did not take

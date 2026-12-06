@@ -148,7 +148,7 @@ const metrics = [
   ['  longest main-thread freeze (ms)', (r) => r.full.streamWrite.longestMs],
   ['1000-blob replay transaction driven from the tab (ms)', (r) => r.full.replayTx.ms],
   ['  longest main-thread freeze (ms)', (r) => r.full.replayTx.longestMs],
-  ['stream.sync() of 201 blobs (ms)', (r) => r.full.syncReplay.ms],
+  ['stream.sync() of 201 blobs (ms)', (r) => r.full.syncReplay.workerMs ?? r.full.syncReplay.ms],
   ['  longest main-thread freeze (ms)', (r) => r.full.syncReplay.longestMs],
 ]
 let report = `# PGlite worker-mode benchmark\n\nCPU throttle: ${throttle}x · runs: ${runs} (median) · scale: ${scale}\n`
