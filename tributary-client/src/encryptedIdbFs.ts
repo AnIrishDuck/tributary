@@ -564,6 +564,11 @@ export class EncryptedIdbFs extends IdbFs {
  * partial, inconsistent copy of the data directory.
  */
 export class FlushOnCloseIdbFs extends IdbFs {
+  /** @param dataDir Storage name, e.g. "scribe-db" (the part after `idb://`). */
+  constructor(dataDir: string) {
+    super(dataDir)
+  }
+
   async closeFs(): Promise<void> {
     await this.syncToFs()
     await super.closeFs()
