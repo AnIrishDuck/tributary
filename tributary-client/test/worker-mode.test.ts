@@ -325,6 +325,159 @@ describe('worker mode', () => {
       expect(await b.remote.client.list()).toEqual([]);
     });
 
+    describe('across a leader change', () => {
+      /** Every leader starts with the same stream and an empty table `t`, as if reopened from disk. */
+      function provisioned() {
+        const key = newKey();
+        const { openTab } = origin(new FakeServer(), async (ctx) => {
+          const stream = await ctx.client.addWriteKey('app', key.privateKey);
+          await stream.local().exec('CREATE TABLE t (id int)');
+        });
+        return { key, openTab };
+      }
+
+      it('re-send reads that were in flight', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const stream = (await b.remote.client.get('app', key.id))!;
+
+        const reads = [
+          stream.query('SELECT count(*)::int AS c FROM t'),
+          stream.local().query('SELECT count(*)::int AS c FROM t'),
+          b.remote.client.list(),
+          b.remote.client.get('app', key.id),
+        ];
+        a.kill(); // before any of them can be answered
+
+        const [viaStream, viaLocal, list, again] = await Promise.all(reads) as any[];
+        expect(viaStream.rows).toEqual([{ c: 0 }]);
+        expect(viaLocal.rows).toEqual([{ c: 0 }]);
+        expect(list).toEqual([key.id]);
+        expect(again.getId()).toBe(key.id);
+        expect(b.remote.leader!.self).toBe(true);
+      });
+
+      it('do not re-send writes that were in flight', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const stream = (await b.remote.client.get('app', key.id))!;
+
+        const writes = [
+          stream.exec('INSERT INTO t VALUES (1)').catch((e) => e),
+          stream.local().exec('INSERT INTO t VALUES (2)').catch((e) => e),
+          stream.local().query('INSERT INTO t VALUES (3) RETURNING id').catch((e) => e),
+        ];
+        a.kill();
+
+        for (const outcome of await Promise.all(writes)) expect(outcome).toBeInstanceOf(LeaderChangedError);
+        expect((await stream.local().query('SELECT * FROM t')).rows).toEqual([]);
+      });
+
+      it('re-run a transaction that had not reached its commit', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const local = (await b.remote.client.get('app', key.id))!.local();
+
+        let runs = 0;
+        const returned = await local.transaction(async (tx) => {
+          runs++;
+          await tx.query('INSERT INTO t VALUES ($1)', [7]);
+          if (runs === 1) a.kill(); // the leader dies with the insert uncommitted
+          const { rows } = await tx.query('SELECT count(*)::int AS c FROM t');
+          return rows[0].c;
+        });
+
+        expect(runs).toBe(2);
+        expect(returned).toBe(1);
+        expect((await local.query('SELECT id FROM t')).rows).toEqual([{ id: 7 }]);
+      });
+
+      it('re-run a transaction even if the callback swallowed the failure', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const local = (await b.remote.client.get('app', key.id))!.local();
+
+        let runs = 0;
+        await local.transaction(async (tx) => {
+          runs++;
+          await tx.query('INSERT INTO t VALUES ($1)', [7]);
+          if (runs === 1) a.kill();
+          await tx.query('INSERT INTO t VALUES ($1)', [8]).catch(() => {});
+        });
+
+        expect(runs).toBe(2);
+        expect((await local.query('SELECT id FROM t ORDER BY id')).rows).toEqual([{ id: 7 }, { id: 8 }]);
+      });
+
+      it('report a transaction whose commit was in flight as indeterminate', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const local = (await b.remote.client.get('app', key.id))!.local();
+
+        let runs = 0;
+        const outcome = await local.transaction(async (tx) => {
+          runs++;
+          await tx.query('INSERT INTO t VALUES ($1)', [7]);
+          setTimeout(() => a.kill(), 0); // fires before the commit can be delivered
+        }).catch((e) => e);
+
+        expect(outcome).toBeInstanceOf(LeaderChangedError);
+        expect(runs).toBe(1);
+      });
+
+      it('still propagate an ordinary error thrown by the callback', async () => {
+        const { key, openTab } = provisioned();
+        openTab();
+        const b = openTab();
+        const local = (await b.remote.client.get('app', key.id))!.local();
+
+        let runs = 0;
+        await expect(local.transaction(async (tx) => {
+          runs++;
+          await tx.query('INSERT INTO t VALUES ($1)', [7]);
+          throw new Error('validation failed');
+        })).rejects.toThrow('validation failed');
+        expect(runs).toBe(1);
+        expect((await local.query('SELECT * FROM t')).rows).toEqual([]);
+      });
+
+      it('never let a transaction id from the old leader address one on the new leader', async () => {
+        const { key, openTab } = provisioned();
+        const a = openTab();
+        const b = openTab();
+        const c = openTab();
+        await b.remote.client.list();
+        await c.remote.client.list();
+
+        // Tab b opens the first transaction on leader a, then a dies.
+        const stale = await b.remote.call('local.txBegin', 'whatever');
+        a.kill();
+        await waitFor(() => b.remote.leader !== null && c.remote.leader !== null
+          && b.remote.leader.id !== 'tab-1' && c.remote.leader.id !== 'tab-1', 'a new leader');
+
+        // Tab c opens the first transaction on the new leader.
+        const localC = (await c.remote.client.get('app', key.id))!.local();
+        let inside = false;
+        let finish!: () => void;
+        const open = localC.transaction(async (tx) => {
+          await tx.query('INSERT INTO t VALUES ($1)', [1]);
+          inside = true;
+          await new Promise<void>((r) => (finish = r));
+        });
+        await waitFor(() => inside, 'tab c transaction to open');
+
+        await expect(b.remote.call('tx.end', stale, 'rollback')).rejects.toBeInstanceOf(LeaderChangedError);
+        finish();
+        await open;
+        expect((await localC.query('SELECT id FROM t')).rows).toEqual([{ id: 1 }]);
+      });
+    });
+
     it('queue calls made before any leader exists', async () => {
       const { openTab } = origin();
       const a = openTab();

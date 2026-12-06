@@ -11,7 +11,7 @@ import type { Server } from '../server.js';
 import { TributaryClient } from '../tributaryClient.js';
 import { TributaryLocal } from '../tributaryLocal.js';
 import type { TributaryStream, SyncStatus } from '../tributaryStream.js';
-import { toWireError, type StreamDescriptor, type WireSyncStatus } from './protocol.js';
+import { LeaderChangedError, toWireError, type StreamDescriptor, type WireSyncStatus } from './protocol.js';
 
 /** Handed to the application's `setup` hook so it can run its own code next to the database. */
 export interface HostContext {
@@ -92,8 +92,13 @@ export class TributaryHost {
   /** Orders events so a tab can discard a snapshot entry older than what it already saw. */
   private eventSeq = 0;
   private goneListeners: Array<(clientId: string) => void> = [];
-  private txs = new Map<number, { owner: string; queue: OpQueue }>();
+  private txs = new Map<string, { owner: string; queue: OpQueue }>();
   private nextTx = 1;
+  /**
+   * Makes transaction ids unique across hosts, so an id issued by a previous
+   * leader can never address a transaction opened on this one.
+   */
+  private hostId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   private teardown: (() => void | Promise<void>) | null = null;
   private closed = false;
 
@@ -245,12 +250,12 @@ export class TributaryHost {
         })),
         () => null,
       ));
-    on('tx.query', (_c, txId: number, sql: string, params?: any[]) =>
-      this.txOp(txId, (reply) => ({ kind: 'query', sql, params, reply })));
-    on('tx.exec', (_c, txId: number, sql: string, params?: any[]) =>
-      this.txOp(txId, (reply) => ({ kind: 'exec', sql, params, reply })));
-    on('tx.end', (_c, txId: number, how: 'commit' | 'rollback', result?: unknown) =>
-      this.txOp(txId, (reply) => ({ kind: 'end', how, result, reply })));
+    on('tx.query', (clientId, txId: string, sql: string, params?: any[]) =>
+      this.txOp(clientId, txId, (reply) => ({ kind: 'query', sql, params, reply })));
+    on('tx.exec', (clientId, txId: string, sql: string, params?: any[]) =>
+      this.txOp(clientId, txId, (reply) => ({ kind: 'exec', sql, params, reply })));
+    on('tx.end', (clientId, txId: string, how: 'commit' | 'rollback', result?: unknown) =>
+      this.txOp(clientId, txId, (reply) => ({ kind: 'end', how, result, reply })));
   }
 
   // ── Interactive transactions ────────────────────────────────────────────
@@ -264,9 +269,9 @@ export class TributaryHost {
     owner: string,
     run: (callback: (tx: any) => Promise<unknown>) => Promise<unknown>,
     lastBlobIndex: () => number | null,
-  ): Promise<number> {
-    return new Promise<number>((resolveBegin, rejectBegin) => {
-      const txId = this.nextTx++;
+  ): Promise<string> {
+    return new Promise<string>((resolveBegin, rejectBegin) => {
+      const txId = `${this.hostId}:${this.nextTx++}`;
       const queue = new OpQueue();
       let endReply: Reply | null = null;
       this.txs.set(txId, { owner, queue });
@@ -303,9 +308,12 @@ export class TributaryHost {
     });
   }
 
-  private txOp(txId: number, make: (reply: Reply) => TxOp): Promise<unknown> {
+  private txOp(clientId: string, txId: string, make: (reply: Reply) => TxOp): Promise<unknown> {
+    // An id minted by a previous leader: that transaction died with it. The
+    // tab may not have heard about the hand-over yet, so say so explicitly.
+    if (!String(txId).startsWith(`${this.hostId}:`)) return Promise.reject(new LeaderChangedError());
     const tx = this.txs.get(txId);
-    if (!tx) return Promise.reject(new Error(`TributaryHost: transaction ${txId} is not open`));
+    if (!tx || tx.owner !== clientId) return Promise.reject(new Error(`TributaryHost: transaction ${txId} is not open`));
     return new Promise((resolve, reject) => {
       tx.queue.push(make((value, error) => (error !== undefined ? reject(error) : resolve(value))));
     });

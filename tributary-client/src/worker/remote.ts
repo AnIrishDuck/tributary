@@ -53,25 +53,83 @@ function cloneable(value: unknown): unknown {
 
 type Call = (method: string, ...args: unknown[]) => Promise<any>;
 
+/** How many times a call or transaction is re-issued across leader changes before giving up. */
+const MAX_LEADER_RETRIES = 3;
+
+/** Same rule TributaryStream uses to decide a statement is not a write. */
+function isReadQuery(sql: unknown): boolean {
+  if (typeof sql !== 'string') return false;
+  const trimmed = sql.trim().toLowerCase();
+  return trimmed.startsWith('select') || trimmed.startsWith('explain') || trimmed.startsWith('show');
+}
+
+/** Calls with the same outcome however many times they run. */
+const IDEMPOTENT_METHODS = new Set([
+  'events.snapshot',
+  'client.addWriteKey', 'client.get', 'client.getLocal', 'client.getWriteKey', 'client.list',
+  'client.setHomeStream', 'client.getHomeStream', 'client.sync', 'client.getErrors',
+  'stream.sync', 'stream.estimateStorage', 'stream.getErrors',
+  'blob.download', 'blob.getMetadata',
+  // Opening a transaction changes nothing by itself.
+  'stream.txBegin', 'local.txBegin',
+]);
+
+/**
+ * Whether a call that was in flight when the leader went away can simply be
+ * sent again to the new leader. Writes are excluded: the old leader may or may
+ * not have applied them, and only the caller knows if repeating is safe.
+ */
+function isSafeToResend(method: string, args: unknown[]): boolean {
+  if (IDEMPOTENT_METHODS.has(method)) return true;
+  if (method === 'stream.query') return isReadQuery(args[2]);
+  if (method === 'local.query') return isReadQuery(args[1]);
+  return false;
+}
+
+/**
+ * Drive an interactive transaction from the tab.
+ *
+ * If the leader goes away before the commit is sent, the transaction died
+ * with it and nothing was applied, so it is started again on the new leader
+ * and the callback re-run from the top — callbacks must therefore be safe to
+ * run more than once. If the leader goes away while the commit itself is in
+ * flight the outcome is unknown and LeaderChangedError is thrown.
+ */
 async function runTransaction<T>(
   call: Call,
-  txId: number,
+  begin: () => Promise<string>,
   callback: (tx: any) => Promise<T>,
 ): Promise<{ result: T; lastBlobIndex: number | null }> {
-  const tx = {
-    query: (sql: string, params?: any[]) => call('tx.query', txId, sql, params),
-    exec: (sql: string, params?: any[]) => call('tx.exec', txId, sql, params),
-  };
-  let result: T;
-  try {
-    result = await callback(tx);
-  } catch (e) {
-    // Best effort: if the leader is gone the transaction died with it.
-    await call('tx.end', txId, 'rollback').catch(() => {});
-    throw e;
+  for (let attempt = 0; ; attempt++) {
+    const txId = await begin();
+    let lost = false;
+    const guarded = (method: string, sql: string, params?: any[]) =>
+      call(method, txId, sql, params).catch((e) => {
+        if (e instanceof LeaderChangedError) lost = true;
+        throw e;
+      });
+    const tx = {
+      query: (sql: string, params?: any[]) => guarded('tx.query', sql, params),
+      exec: (sql: string, params?: any[]) => guarded('tx.exec', sql, params),
+    };
+
+    let result: T;
+    try {
+      result = await callback(tx);
+    } catch (e) {
+      if (lost && attempt < MAX_LEADER_RETRIES) continue;
+      // Best effort: if the leader is gone the transaction died with it.
+      if (!lost) await call('tx.end', txId, 'rollback').catch(() => {});
+      throw e;
+    }
+    // The callback swallowed the failure, but the transaction is gone all the same.
+    if (lost) {
+      if (attempt < MAX_LEADER_RETRIES) continue;
+      throw new LeaderChangedError();
+    }
+    const end = await call('tx.end', txId, 'commit', cloneable(result));
+    return { result, lastBlobIndex: end.lastBlobIndex };
   }
-  const end = await call('tx.end', txId, 'commit', cloneable(result));
-  return { result, lastBlobIndex: end.lastBlobIndex };
 }
 
 export class RemoteTributaryLocal implements TributaryLocalApi {
@@ -97,8 +155,8 @@ export class RemoteTributaryLocal implements TributaryLocalApi {
   }
 
   async transaction<T>(callback: (tx: any) => Promise<T>): Promise<T> {
-    const txId = await this.call('local.txBegin', this.rawSchemaName);
-    return (await runTransaction(this.call, txId, callback)).result;
+    const begin = () => this.call('local.txBegin', this.rawSchemaName);
+    return (await runTransaction(this.call, begin, callback)).result;
   }
 }
 
@@ -183,8 +241,8 @@ export class RemoteTributaryStream implements TributaryStreamApi {
   }
 
   async transaction<T>(callback: (tx: any) => Promise<T>): Promise<T> {
-    const txId = await this.call('stream.txBegin', this.appId, this.id);
-    const { result, lastBlobIndex } = await runTransaction(this.call, txId, callback);
+    const begin = () => this.call('stream.txBegin', this.appId, this.id);
+    const { result, lastBlobIndex } = await runTransaction(this.call, begin, callback);
     this.blobIndex = lastBlobIndex;
     return result;
   }
@@ -334,8 +392,27 @@ export class RemoteTributary {
     for (const fn of this.listeners.get(name) ?? []) fn(payload);
   }
 
-  /** Invoke a core method or one the application registered with HostContext.handle(). */
-  call(method: string, ...args: unknown[]): Promise<any> {
+  /**
+   * Invoke a core method or one the application registered with
+   * HostContext.handle().
+   *
+   * If the leader goes away mid-call, reads and other idempotent core calls
+   * are transparently re-sent to the new leader. Writes and application
+   * methods reject with LeaderChangedError, since only the caller knows
+   * whether repeating them is safe.
+   */
+  async call(method: string, ...args: unknown[]): Promise<any> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.send(method, args);
+      } catch (e) {
+        const resend = e instanceof LeaderChangedError && attempt < MAX_LEADER_RETRIES && isSafeToResend(method, args);
+        if (!resend) throw e;
+      }
+    }
+  }
+
+  private send(method: string, args: unknown[]): Promise<any> {
     if (this.closed) return Promise.reject(new Error('Tributary worker connection is closed'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {

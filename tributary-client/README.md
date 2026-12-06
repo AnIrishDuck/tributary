@@ -234,8 +234,16 @@ it over a `BroadcastChannel`. All tabs therefore share one database and one
 set of stream state.
 
 - When the leader's tab closes, another tab's worker acquires the lock, opens
-  the database from IndexedDB and takes over. Calls in flight during the
-  hand-over reject with `LeaderChangedError`; later calls go to the new leader.
+  the database from IndexedDB and takes over. Calls made during the hand-over
+  wait for the new leader. For calls that were already in flight:
+  - reads and other idempotent calls (`query` with a SELECT, `list`, `get`,
+    `sync`, blob downloads…) are re-sent automatically;
+  - a transaction that had not yet sent its commit is started again and its
+    callback re-run, so **transaction callbacks must be safe to run twice**;
+  - writes (`exec`, a write through `query`, a transaction whose commit was in
+    flight) and application methods reject with `LeaderChangedError`, because
+    the old leader may or may not have applied them.
+
   Use `remote.onLeaderChange()` to re-send per-tab state (e.g. an auth token).
 - Transactions are serialised across tabs. If a tab closes with a transaction
   open, the leader rolls it back.
