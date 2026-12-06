@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowLeftIcon } from '@heroicons/react/24/outline'
+import { ArrowLeftIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline'
 import { useTributary } from 'scribe-react-common/src/context/tributaryContext'
-import { getHomeCollections, getLibraries, estimateQuota } from 'scribe-data'
+import { getHomeCollections, getLibraries, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from 'scribe-data'
 import type { QuotaEstimate } from 'scribe-data'
 import { wipeDatabase } from '../db/persistence'
 import { CONFIG } from '../config'
@@ -18,6 +18,11 @@ const AccountPage: React.FC = () => {
   const { client, server, session } = useTributary()
   const [libraryCount, setLibraryCount] = useState<number | null>(null)
   const [quota, setQuota] = useState<QuotaEstimate | null>(null)
+  // true = persistent, false = browser may evict, null = status unavailable
+  const [persistent, setPersistent] = useState<boolean | null>(null)
+  const [requestingPersistence, setRequestingPersistence] = useState(false)
+  // Set after a request from this page was declined, so the tap has a visible result
+  const [declined, setDeclined] = useState<'blocked' | 'declined' | null>(null)
   const [loading, setLoading] = useState(true)
   const [encryptedStorage, setEncryptedStorage] = useState<boolean | null>(null)
   const [toggling, setToggling] = useState(false)
@@ -27,17 +32,19 @@ const AccountPage: React.FC = () => {
     let mounted = true
 
     async function load() {
-      const [collections, quotaEstimate, config] = await Promise.all([
+      const [collections, quotaEstimate, isPersistent, config] = await Promise.all([
         getHomeCollections(client!).then(c =>
           c !== null ? c : getLibraries(client!)
         ),
         estimateQuota(),
+        isStoragePersistent(),
         server!.getAccountConfig(),
       ])
 
       if (!mounted) return
       setLibraryCount(collections.length)
       setQuota(quotaEstimate)
+      setPersistent(isPersistent)
       const entry = config.find(e => e.key === 'encryptedStorage')
       setEncryptedStorage(entry?.value === 'true')
       setLoading(false)
@@ -46,6 +53,23 @@ const AccountPage: React.FC = () => {
     load()
     return () => { mounted = false }
   }, [client, server])
+
+  // Re-request from a click: browsers that need a user gesture (or that
+  // dropped the startup request) get another chance to prompt.
+  async function handleRequestPersistence() {
+    setRequestingPersistence(true)
+    setDeclined(null)
+    try {
+      const granted = await requestPersistentStorage()
+      setPersistent(granted)
+      if (granted === false) {
+        const permission = await queryPersistentStoragePermission()
+        setDeclined(permission === 'denied' ? 'blocked' : 'declined')
+      }
+    } finally {
+      setRequestingPersistence(false)
+    }
+  }
 
   async function handleToggleEncryptedStorage() {
     if (!server || encryptedStorage === null) return
@@ -120,21 +144,58 @@ const AccountPage: React.FC = () => {
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Storage</h2>
           {loading ? (
             <p className="text-sm text-gray-500">Loading...</p>
-          ) : quota ? (
-            <div>
-              <div className="flex justify-between text-sm mb-2">
-                <span className="text-gray-900 font-medium">{formatBytes(quota.usage)}</span>
-                <span className="text-gray-500">of {formatBytes(quota.quota)}</span>
-              </div>
-              <div className="w-full bg-gray-200 rounded-full h-2">
-                <div
-                  className="bg-blue-600 h-2 rounded-full transition-all"
-                  style={{ width: `${Math.min(100, (quota.usage / quota.quota) * 100)}%` }}
-                />
-              </div>
-            </div>
           ) : (
-            <p className="text-sm text-gray-500">Storage estimate unavailable</p>
+            <div>
+              {quota ? (
+                <div>
+                  <div className="flex justify-between text-sm mb-2">
+                    <span className="text-gray-900 font-medium">{formatBytes(quota.usage)}</span>
+                    <span className="text-gray-500">of {formatBytes(quota.quota)}</span>
+                  </div>
+                  <div className="w-full bg-gray-200 rounded-full h-2">
+                    <div
+                      className="bg-blue-600 h-2 rounded-full transition-all"
+                      style={{ width: `${Math.min(100, (quota.usage / quota.quota) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">Storage estimate unavailable</p>
+              )}
+              {persistent === true ? (
+                <p className="flex items-center gap-1.5 text-xs text-gray-500 mt-3">
+                  <CheckCircleIcon className="w-4 h-4 flex-shrink-0 text-green-600" />
+                  Persistent storage authorized
+                </p>
+              ) : (
+                <div className="flex items-start gap-1.5 text-xs text-amber-700 mt-3">
+                  <ExclamationTriangleIcon className="w-4 h-4 flex-shrink-0" />
+                  <div>
+                    <p>
+                      {persistent === false
+                        ? 'Storage is not persistent. The browser may clear local data when space runs low.'
+                        : 'Persistent storage is unavailable in this browser. Local data may be cleared when space runs low.'}
+                    </p>
+                    {persistent === false && (
+                      <button
+                        onClick={handleRequestPersistence}
+                        disabled={requestingPersistence}
+                        className="mt-1 font-medium underline hover:text-amber-900 disabled:opacity-50"
+                      >
+                        Request persistent storage
+                      </button>
+                    )}
+                    {persistent === false && declined && (
+                      <p className="mt-1" role="status">
+                        {declined === 'blocked'
+                          ? 'Persistent storage is blocked for this site. Allow it in the browser\'s site permissions, then try again.'
+                          : 'The browser declined the request without asking. Some browsers only allow this for installed or frequently used sites.'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

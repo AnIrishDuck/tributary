@@ -92,6 +92,92 @@ export async function estimateQuota(): Promise<QuotaEstimate | null> {
   }
 }
 
+/**
+ * Report whether this origin's storage is currently persistent, without
+ * requesting it.
+ *
+ * Returns `null` when the Storage API is unavailable (e.g. in Node/test
+ * environments, insecure contexts, or unsupported browsers).
+ */
+export async function isStoragePersistent(): Promise<boolean | null> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.persisted !== 'function'
+    ) {
+      return null
+    }
+    return await navigator.storage.persisted()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Ask the browser to make this origin's storage persistent, so that the
+ * local database (IndexedDB) is exempt from automatic eviction under
+ * storage pressure.
+ *
+ * Returns `true` when storage is (or already was) persistent, `false` when
+ * the browser declined, and `null` when the Storage API is unavailable
+ * (e.g. in Node/test environments, insecure contexts, or unsupported
+ * browsers).
+ *
+ * Note that some browsers (Firefox) show a permission prompt, in which case
+ * the returned promise does not settle until the user answers. Callers
+ * should not block startup on it.
+ */
+export async function requestPersistentStorage(): Promise<boolean | null> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.storage ||
+      typeof navigator.storage.persist !== 'function'
+    ) {
+      return null
+    }
+    if (
+      typeof navigator.storage.persisted === 'function' &&
+      (await navigator.storage.persisted())
+    ) {
+      return true
+    }
+    return await navigator.storage.persist()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read the browser's `persistent-storage` permission state without
+ * requesting anything. `'denied'` means the browser (or the user's site
+ * settings) is blocking persistence, so `requestPersistentStorage()` will
+ * keep returning `false` until that setting changes.
+ *
+ * Returns `null` when the Permissions API is unavailable or does not know
+ * the `persistent-storage` permission.
+ */
+export async function queryPersistentStoragePermission(): Promise<
+  'granted' | 'denied' | 'prompt' | null
+> {
+  try {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.permissions ||
+      typeof navigator.permissions.query !== 'function'
+    ) {
+      return null
+    }
+    const status = await navigator.permissions.query({
+      name: 'persistent-storage',
+    })
+    return status.state
+  } catch {
+    return null
+  }
+}
+
 /** Quote a SQL identifier to prevent injection. */
 function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`
