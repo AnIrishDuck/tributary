@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react'
 import { RouterProvider, createHashRouter } from 'react-router'
 import { routes } from './route'
 import { TributaryProvider } from 'scribe-react-common/src/context/tributaryContext'
-import { SyncStatusProvider } from 'scribe-react-common/src/context/syncStatusContext'
-import { type TributaryClientApi, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, TributaryClient, requestPersistentStorage } from 'tributary-client'
+import { WorkerSyncStatusProvider } from 'scribe-react-sync/src/syncStatusContext'
+import { type TributaryClientApi, type RemoteTributary, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, requestPersistentStorage } from 'tributary-client'
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
-import { getPGlite, closePGlite, wipeDatabase } from './db/persistence'
+import { openTributary, closeTributary, wipeDatabase } from './db/persistence'
+import { AUTH_REFRESH_NEEDED, AUTH_SET_TOKEN } from './db/workerConfig'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
@@ -27,8 +28,8 @@ if (CONFIG.SUPABASE_PROJECT_URL && CONFIG.API_KEY) {
 // before any React listener is registered, so we detect it here instead.
 const initialPasswordRecovery = window.location.hash.includes('type=recovery')
 
-// Singleton to prevent multiple PGlite instances (WASM can only load once)
-let clientPromise: Promise<{ client: TributaryClientApi; server: TributaryServer }> | null = null
+// Singleton so this tab only ever starts one Tributary worker
+let clientPromise: Promise<{ client: TributaryClientApi; server: TributaryServer; remote: RemoteTributary }> | null = null
 
 /** Derive the per-account IndexedDB database name. */
 function accountDbName(session: Session | null): string {
@@ -79,9 +80,17 @@ async function createTributaryClient(session: Session | null, encryptionKey?: Ui
     // the relevant database.
     const baseDbName = accountDbName(session)
     const dbName = encryptionKey ? `${baseDbName}-encrypted` : baseDbName
-    const pglite = getPGlite(dbName, encryptionKey)
+    // The database, Tributary client and sync loop live in a worker shared by
+    // every tab on this database. `server` here stays on the main thread for
+    // direct account calls (config, auth); the worker has its own connection.
+    const remote = openTributary(dbName, {
+      apiUrl: CONFIG.API_URL,
+      apiKey: CONFIG.API_KEY,
+      accessToken: session?.access_token,
+      encryptionKey,
+    })
 
-    return { client: new TributaryClient({ server, db: pglite }), server }
+    return { client: remote.client, server, remote }
   })()
 
   return clientPromise
@@ -356,6 +365,7 @@ function PasswordReentryScreen({ email, onLogin }: { email: string; onLogin: (re
 function App() {
   const [client, setClient] = useState<TributaryClientApi | null>(null)
   const [server, setServer] = useState<TributaryServer | null>(null)
+  const [remote, setRemote] = useState<RemoteTributary | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!supabaseAuth) // skip auth gate if no supabase auth
   const [error, setError] = useState<string | null>(null)
@@ -386,13 +396,14 @@ function App() {
       await supabaseAuth.auth.signOut()
     }
     try {
-      await closePGlite()
+      await closeTributary()
     } catch (err) {
-      console.error('closePGlite failed during logout:', err)
+      console.error('closeTributary failed during logout:', err)
     }
     clientPromise = null
     setClient(null)
     setServer(null)
+    setRemote(null)
     setSession(null)
     setDerivedKeyPair(null)
     setStorageKey(null)
@@ -496,20 +507,41 @@ function App() {
 
     async function init() {
       try {
-        const { client: newClient, server: newServer } = await createTributaryClient(
+        const { client: newClient, server: newServer, remote: newRemote } = await createTributaryClient(
           session,
           encryptedStorageEnabled ? storageKey ?? undefined : undefined
         )
         if (mounted) {
           setClient(newClient)
           setServer(newServer)
+          setRemote(newRemote)
         }
 
         // Keep write token fresh on session changes
         if (supabaseAuth) {
           // Proactively update token when Supabase auto-refreshes it
+          const pushToken = (token: string | undefined) => {
+            newRemote.call(AUTH_SET_TOKEN, token).catch((err) => {
+              console.error('Failed to pass auth token to worker:', err)
+            })
+          }
+          let latestToken = session?.access_token ?? undefined
           const { data: { subscription } } = supabaseAuth.auth.onAuthStateChange((_event, session) => {
-            newServer.setWriteAuthToken(session?.access_token ?? undefined)
+            latestToken = session?.access_token ?? undefined
+            newServer.setWriteAuthToken(latestToken)
+            pushToken(latestToken)
+          })
+
+          // The worker that owns the database can change (another tab's worker
+          // takes over when the leader's tab closes); make sure whichever one
+          // leads has our current token.
+          const offLeader = newRemote.onLeaderChange(() => pushToken(latestToken))
+
+          // The worker has no access to the Supabase session; when its server
+          // connection gets a 401 it asks the tabs to refresh.
+          const offRefresh = newRemote.on(AUTH_REFRESH_NEEDED, async () => {
+            const { data, error } = await supabaseAuth!.auth.refreshSession()
+            pushToken(error || !data.session ? undefined : data.session.access_token)
           })
 
           // Force-refresh the token when a 401 is received (e.g. after
@@ -520,7 +552,11 @@ function App() {
             return data.session.access_token
           })
 
-          return () => subscription.unsubscribe()
+          return () => {
+            subscription.unsubscribe()
+            offLeader()
+            offRefresh()
+          }
         }
       } catch (err) {
         if (mounted) {
@@ -747,7 +783,7 @@ function App() {
     )
   }
 
-  if (!client) {
+  if (!client || !remote) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center py-12 px-4">
         <div className="text-center">
@@ -764,11 +800,11 @@ function App() {
   }
 
   return (
-    <SyncStatusProvider client={client}>
+    <WorkerSyncStatusProvider client={client} remote={remote}>
       <TributaryProvider client={client} server={server} logout={logout} clearAccount={clearAccount} session={session ? { userId: session.user?.id, email: session.user?.email } : null}>
         <RouterProvider router={router} />
       </TributaryProvider>
-    </SyncStatusProvider>
+    </WorkerSyncStatusProvider>
   )
 }
 
