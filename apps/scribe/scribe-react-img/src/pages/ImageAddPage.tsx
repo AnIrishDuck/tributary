@@ -4,7 +4,7 @@ import { useTributary } from 'scribe-react-common/src/context/tributaryContext'
 import { useRouteContext } from 'scribe-react-common/src/context/routeContext'
 import { Collection } from 'scribe-data'
 import type { BulkUploadPlan } from 'scribe-data'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import ImageDialog from '../components/ImageDialog'
 import BulkUploadDialog from '../components/BulkUploadDialog'
 import { buildUploadPlan } from '../utils/buildUploadPlan'
@@ -33,7 +33,7 @@ const ImageAddPage: React.FC<ImageAddPageProps> = ({
   // Bulk upload state
   const [bulkPlan, setBulkPlan] = useState<BulkUploadPlan | null>(null)
   const [bulkFiles, setBulkFiles] = useState<Map<number, File>>(new Map())
-  const [bulkStream, setBulkStream] = useState<TributaryStream | null>(null)
+  const [bulkStream, setBulkStream] = useState<TributaryStreamApi | null>(null)
 
   const handleBulkFiles = useCallback(async (files: File[]) => {
     if (!client || !prefix) return

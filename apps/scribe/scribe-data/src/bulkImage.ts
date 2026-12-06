@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import { createCollections, getLibrary } from './collection.js'
 import { createImageBlocks } from './image.js'
 import type { Note } from './types.js'
@@ -36,7 +36,7 @@ export interface BulkUploadPlan {
  * (which would violate the collection_one_root unique constraint).
  */
 async function resolveRootCollectionId(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   rootCollectionId: string | null,
 ): Promise<string | undefined> {
   if (rootCollectionId !== null) return rootCollectionId
@@ -52,7 +52,7 @@ async function resolveRootCollectionId(
  * Returns a map from folderPath to the created collection's UUID.
  */
 export async function ensureBulkCollections(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   plan: BulkUploadPlan,
   inserter: string,
 ): Promise<Map<string, string>> {
@@ -91,7 +91,7 @@ export async function ensureBulkCollections(
  * to collection UUIDs, falling back to rootCollectionId for images at the root.
  */
 export async function createBulkImageBlocks(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   plan: BulkUploadPlan,
   collectionMap: Map<string, string>,
   inserter: string,

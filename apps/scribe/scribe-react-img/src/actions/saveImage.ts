@@ -1,4 +1,4 @@
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import * as scribeData from 'scribe-data'
 import type { Note } from 'scribe-data'
 import { generateThumbnail } from '../utils/thumbnail'
@@ -15,7 +15,7 @@ export interface SaveImageParams {
 }
 
 export async function saveImage(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   params: SaveImageParams,
   inserter: string = 'web-ui'
 ): Promise<{ block: Note; slugPath: string[] }> {

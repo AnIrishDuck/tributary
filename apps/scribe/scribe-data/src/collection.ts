@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import { TributaryStream, TributaryLocal } from 'tributary-client'
+import type { TributaryStreamApi, TributaryLocalApi } from 'tributary-client'
 import { Note, Collection, CollectionSlug, CollectionSlugRow, CollectionOptions, MergedCollectionOptions } from './types'
 import { titleToSlug, getNotesBySlugInCollection } from './indexing.js'
 
@@ -11,12 +11,12 @@ import { titleToSlug, getNotesBySlugInCollection } from './indexing.js'
  *
  * To create a named collection, pass the library's UUID as parent_collection_uuid.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param data The collection data to insert
  * @returns The inserted collection record
  */
 export async function createCollection(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   data: {
     collection_uuid?: string
     title: string
@@ -67,12 +67,12 @@ export async function createCollection(
  * Items are processed in order — callers must sort parents-first when
  * parent_collection_uuid references another item in the same batch.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param items Array of collection data to insert
  * @returns Array of inserted collection records (same order as input)
  */
 export async function createCollections(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   items: Array<{
     collection_uuid?: string
     title: string
@@ -126,12 +126,12 @@ export async function createCollections(
 /**
  * Get a collection by its UUID
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param uuid The collection UUID
  * @returns The collection record or null if not found
  */
 export async function getCollectionByUuid(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   uuid: string
 ): Promise<Collection | null> {
   const result = await db.query(
@@ -150,11 +150,11 @@ export async function getCollectionByUuid(
  * Get the library (root collection where parent_collection_uuid IS NULL).
  * Returns null if no library has been created yet (implied "Notes").
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @returns The library or null
  */
 export async function getLibrary(
-  db: TributaryStream | TributaryLocal
+  db: TributaryStreamApi | TributaryLocalApi
 ): Promise<Collection | null> {
   const result = await db.query(
     `SELECT * FROM collection WHERE parent_collection_uuid IS NULL`,
@@ -175,11 +175,11 @@ export async function getLibrary(
  *
  * Safe to call on libraries that haven't been migrated yet (returns null).
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @returns The library title, or null if no library exists
  */
 export async function getLibraryDisplayName(
-  db: TributaryStream | TributaryLocal
+  db: TributaryStreamApi | TributaryLocalApi
 ): Promise<string | null> {
   try {
     const root = await getLibrary(db)
@@ -194,11 +194,11 @@ export async function getLibraryDisplayName(
  * Get all named collections (direct children of the library).
  * Does not include the library itself.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @returns Array of named collection records, sorted by title
  */
 export async function getAllCollections(
-  db: TributaryStream
+  db: TributaryStreamApi
 ): Promise<Collection[]> {
   const result = await db.query(
     `SELECT * FROM collection WHERE parent_collection_uuid IS NOT NULL ORDER BY title`,
@@ -213,11 +213,11 @@ export async function getAllCollections(
  * Queries the synced collection table directly (no join needed).
  * Does not include the library.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns Array of collection slug rows
  */
 export async function getAllCollectionsWithSlugs(
-  db: TributaryLocal
+  db: TributaryLocalApi
 ): Promise<CollectionSlugRow[]> {
   const result = await db.query(
     `SELECT collection_uuid, slug, title, insert_datetime
@@ -233,12 +233,12 @@ export async function getAllCollectionsWithSlugs(
 /**
  * Rename a collection's title.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionUuid The UUID of the collection to rename
  * @param newTitle The new title for the collection
  */
 export async function renameCollection(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionUuid: string,
   newTitle: string
 ): Promise<void> {
@@ -252,13 +252,13 @@ export async function renameCollection(
  * Move a collection to a new parent collection, optionally renaming its slug.
  * The collection title is left unchanged.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionUuid The UUID of the collection to move
  * @param newParentUuid The UUID of the new parent collection
  * @param newSlug Optional new slug for the collection
  */
 export async function moveCollection(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionUuid: string,
   newParentUuid: string,
   newSlug?: string
@@ -279,12 +279,12 @@ export async function moveCollection(
 /**
  * Get a collection by its slug (returns first match for backwards compatibility)
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @returns The collection slug record or null if not found
  */
 export async function getCollectionBySlug(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string
 ): Promise<CollectionSlug | null> {
   const results = await getCollectionsBySlug(db, slug)
@@ -295,12 +295,12 @@ export async function getCollectionBySlug(
  * Get all collections matching a slug.
  * Queries the synced collection table directly.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @returns Array of matching collection slug records, or empty array if none found
  */
 export async function getCollectionsBySlug(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string
 ): Promise<CollectionSlug[]> {
   const result = await db.query(
@@ -315,12 +315,12 @@ export async function getCollectionsBySlug(
 /**
  * Get child collections of a given parent collection.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param parentUuid The UUID of the parent collection
  * @returns Array of child collection records, sorted by title
  */
 export async function getChildCollections(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   parentUuid: string
 ): Promise<Collection[]> {
   const result = await db.query(
@@ -335,12 +335,12 @@ export async function getChildCollections(
  * Get the ancestor chain for a collection, from root to the given collection.
  * Walks up the parent_collection_uuid chain to build a breadcrumb array.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param collectionUuid The UUID of the collection to start from
  * @returns Array of collections from root (library) to the given collection, inclusive
  */
 export async function getCollectionAncestors(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   collectionUuid: string
 ): Promise<Collection[]> {
   const ancestors: Collection[] = []
@@ -369,11 +369,11 @@ export async function getCollectionAncestors(
  * Returns collections where parent_collection_uuid IS NOT NULL and
  * linked_stream_id IS NOT NULL, sorted by title.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @returns Array of linked library records, sorted by title
  */
 export async function getLinkedLibraries(
-  db: TributaryStream
+  db: TributaryStreamApi
 ): Promise<Collection[]> {
   const result = await db.query(
     `SELECT * FROM collection
@@ -393,12 +393,12 @@ export async function getLinkedLibraries(
  *
  * Returns the latest version of each note.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionId The collection UUID, or null for library notes
  * @returns Array of notes in the collection
  */
 export async function getNotesInCollection(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionId: string | null
 ): Promise<Note[]> {
   let resolvedId = collectionId
@@ -443,13 +443,13 @@ export async function getNotesInCollection(
  * Get a collection by its slug scoped to a specific parent collection.
  * Queries the synced collection table directly.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @param parentUuid The UUID of the parent collection to scope the search
  * @returns The matching collection slug record or null
  */
 export async function getCollectionBySlugUnderParent(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string,
   parentUuid: string
 ): Promise<CollectionSlug | null> {
@@ -471,12 +471,12 @@ export async function getCollectionBySlugUnderParent(
  * Returns an array of slug segments from the first named collection down to the given collection.
  * Uses the synced collection.slug column directly.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param collectionUuid The UUID of the collection
  * @returns Array of slug segments, e.g. ['cooking', 'italian']
  */
 export async function getSlugPath(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   collectionUuid: string
 ): Promise<string[]> {
   const ancestors = await getCollectionAncestors(db, collectionUuid)
@@ -491,12 +491,12 @@ export async function getSlugPath(
  * Get the full slug path for a note, including its collection ancestors and own slug.
  * Uses block.slug from the authoritative version and collection.slug from ancestors.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param noteBlockUuid The block UUID of the note
  * @returns Array of slug segments, e.g. ['cooking', 'italian', 'pasta']
  */
 export async function getNoteSlugPath(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   noteBlockUuid: string
 ): Promise<string[]> {
   // Get the note's slug and collection_id from the authoritative version
@@ -528,7 +528,7 @@ export async function getNoteSlugPath(
  * Check if moving/renaming an entity to the given slug at the target collection
  * would result in a slug collision with existing entities.
  *
- * @param localDb The TributaryLocal database instance
+ * @param localDb The TributaryLocalApi database instance
  * @param targetSlug The slug the entity would have at the target location
  * @param targetCollectionId The target collection UUID for note lookup (null resolves to library root)
  * @param targetParentUuid The parent UUID for collection collision checks
@@ -536,7 +536,7 @@ export async function getNoteSlugPath(
  * @returns true if there would be a collision
  */
 export async function checkMoveCollision(
-  localDb: TributaryLocal,
+  localDb: TributaryLocalApi,
   targetSlug: string,
   targetCollectionId: string | null,
   targetParentUuid: string,
@@ -561,12 +561,12 @@ export async function checkMoveCollision(
  * Get the full parent chain for a collection using a single recursive CTE query.
  * Returns an array ordered from root (library) to the given collection, inclusive.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param collectionUuid The UUID of the collection to start from
  * @returns Array of collections from root (library) to the given collection
  */
 export async function getParentChain(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   collectionUuid: string
 ): Promise<Collection[]> {
   const result = await db.query(
@@ -596,12 +596,12 @@ export async function getParentChain(
  * Uses a single SQL query to fetch the entire chain with options.
  * Returns empty results gracefully if the options column does not exist (pre-migration).
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionUuid The UUID of the collection
  * @returns `merged`: the final options object; `sources`: map of each key to the collection_uuid it came from
  */
 export async function mergeParentChainOptions(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionUuid: string
 ): Promise<MergedCollectionOptions> {
   try {
@@ -656,12 +656,12 @@ function isDbError(err: unknown): err is DatabaseError {
  * This makes the read non-view-blocking — callers never need to wait for
  * the migration before rendering.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionUuid The collection UUID
  * @returns Parsed options object, or {} if the column is missing or the collection is not found
  */
 export async function getCollectionOptions(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionUuid: string
 ): Promise<CollectionOptions> {
   try {
@@ -686,12 +686,12 @@ export async function getCollectionOptions(
  * Set the options JSON for a collection. The `options` column must already
  * exist (i.e. the migration must have run). Throws if the column is missing.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param collectionUuid The collection UUID
  * @param options The options object to store (will be JSON-serialized)
  */
 export async function setCollectionOptions(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   collectionUuid: string,
   options: CollectionOptions
 ): Promise<void> {

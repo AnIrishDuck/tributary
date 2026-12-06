@@ -1,4 +1,4 @@
-import { TributaryClient, TributaryStream, SyncStatus as TributarySyncStatus } from 'tributary-client'
+import { type TributaryClientApi, type TributaryStreamApi, SyncStatus as TributarySyncStatus } from 'tributary-client'
 import { indexAll, localMigrations, getLastEditedTime, getLibraryDisplayName, upsertLinkedLibrary, seedLinkedLibrariesCache, getLinkedLibraries, getCachedLinkedLibraries, ensurePluginTable } from 'scribe-data'
 import { SyncStatus, SyncFocus, SyncStatusState, defaultSyncStatus } from './types.js'
 
@@ -11,7 +11,7 @@ export interface SyncLogger {
 }
 
 export interface SyncLoopConfig {
-  client: TributaryClient
+  client: TributaryClientApi
   pollInterval: number
   /**
    * Injectable visibility check. Defaults to () => !document.hidden.
@@ -56,7 +56,7 @@ export interface SyncLoopConfig {
  */
 export class SyncLoop {
   private config: Required<Pick<SyncLoopConfig, 'pollInterval' | 'isHidden'>> & SyncLoopConfig
-  private client: TributaryClient
+  private client: TributaryClientApi
 
   private timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null
   private running = false
@@ -192,7 +192,7 @@ export class SyncLoop {
     try {
       // Load all libraries
       const streamIds = await this.client.list()
-      const streams: Array<{ id: string; stream: TributaryStream }> = []
+      const streams: Array<{ id: string; stream: TributaryStreamApi }> = []
       for (const streamId of streamIds) {
         const stream = await this.client.get('scribe', streamId)
         if (stream) streams.push({ id: streamId, stream })
@@ -213,7 +213,7 @@ export class SyncLoop {
 
       const homeStreamId = await this.client.getHomeStream()
 
-      let streamsToSync: Array<{ id: string; stream: TributaryStream }>
+      let streamsToSync: Array<{ id: string; stream: TributaryStreamApi }>
       if (syncFocus.type === 'library') {
         streamsToSync = streams.filter(s => s.id === syncFocus.id)
         if (streamsToSync.length === 0 && homeStreamId) {
@@ -276,7 +276,7 @@ export class SyncLoop {
 
       // Post-sync reindexing — only when data changed
       if (hadChanges) {
-        let homeLocal: ReturnType<TributaryStream['local']> | null = null
+        let homeLocal: ReturnType<TributaryStreamApi['local']> | null = null
         if (homeStreamId) {
           const homeEntry = streams.find(s => s.id === homeStreamId)
           if (homeEntry) homeLocal = homeEntry.stream.local()

@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import { TributaryStream, TributaryLocal } from 'tributary-client'
+import type { TributaryStreamApi, TributaryLocalApi } from 'tributary-client'
 import { Note, VersionSummary, VersionTreeNode } from './types'
 import { getLibrary } from './collection.js'
 import { titleToSlug, extractTitleFromMarkdown } from './indexing.js'
@@ -7,12 +7,12 @@ import { titleToSlug, extractTitleFromMarkdown } from './indexing.js'
 /**
  * Create a new note in the database
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param noteData The note data to insert
  * @returns The inserted note record
  */
 export async function createNote(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   noteData: {
     block_uuid?: string
     block_type: string
@@ -94,12 +94,12 @@ export async function createNote(
  * If any item omits collection_id (or passes null), the library root UUID
  * is resolved once and reused for all such items.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param items Array of note data to insert
  * @returns Array of inserted note records (same order as input)
  */
 export async function createNotes(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   items: Array<{
     block_uuid?: string
     block_type: string
@@ -181,13 +181,13 @@ export async function createNotes(
 /**
  * Create a new version of an existing note
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param block_uuid The UUID of the note to create a new version for
  * @param noteData The new note data
  * @returns The inserted note record
  */
 export async function createNoteVersion(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   block_uuid: string,
   noteData: {
     block_type: string
@@ -226,12 +226,12 @@ export async function createNoteVersion(
 /**
  * Get a note by its UUID
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param block_uuid The UUID of the note to retrieve
  * @returns The note record or null if not found
  */
 export async function getNoteByUuid(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   block_uuid: string
 ): Promise<Note | null> {
   const result = await db.query(
@@ -249,12 +249,12 @@ export async function getNoteByUuid(
 /**
  * Get all versions of a note
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param block_uuid The UUID of the note to retrieve versions for
  * @returns Array of note records ordered by insertion time
  */
 export async function getNoteVersions(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   block_uuid: string
 ): Promise<Note[]> {
   const result = await db.query(
@@ -268,12 +268,12 @@ export async function getNoteVersions(
 /**
  * Get the latest version of a note
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param block_uuid The UUID of the note to retrieve
  * @returns The latest note record or null if not found
  */
 export async function getLatestNoteVersion(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   block_uuid: string
 ): Promise<Note | null> {
   const result = await db.query(
@@ -291,11 +291,11 @@ export async function getLatestNoteVersion(
 /**
  * Get the count of all notes in the database
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @returns The number of notes in the database
  */
 export async function getNoteCount(
-  db: TributaryStream
+  db: TributaryStreamApi
 ): Promise<number> {
   const result = await db.query(
     `SELECT COUNT(*) as count FROM block`,
@@ -312,11 +312,11 @@ export async function getNoteCount(
 /**
  * Get all notes in the database
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @returns Array of all note records
  */
 export async function getAllNotes(
-  db: TributaryStream
+  db: TributaryStreamApi
 ): Promise<Note[]> {
   const result = await db.query(
     `SELECT * FROM block ORDER BY insert_datetime`,
@@ -329,11 +329,11 @@ export async function getAllNotes(
 /**
  * Get all authoritative (latest) notes in the database
  * 
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @returns Array of all authoritative note records
  */
 export async function getAllAuthoritativeNotes(
-  db: TributaryStream
+  db: TributaryStreamApi
 ): Promise<Note[]> {
   const result = await db.query(`
     SELECT b.* 
@@ -352,12 +352,12 @@ export async function getAllAuthoritativeNotes(
 /**
  * Get the count of versions for a specific note UUID
  * 
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param block_uuid The UUID of the note to count versions for
  * @returns The number of versions for the specified note
  */
 export async function getNoteVersionCount(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   block_uuid: string
 ): Promise<number> {
   const result = await db.query(
@@ -377,7 +377,7 @@ export async function getNoteVersionCount(
  * Creates a new version of the note with the updated collection_id
  * and optionally updated slug. The body (title) is left unchanged.
  *
- * @param db The TributaryStream database instance
+ * @param db The TributaryStreamApi database instance
  * @param blockUuid The UUID of the note to move
  * @param newCollectionId The UUID of the target collection, or null for library root
  * @param inserter The user/device identifier
@@ -385,7 +385,7 @@ export async function getNoteVersionCount(
  * @returns The new version of the note
  */
 export async function moveNote(
-  db: TributaryStream,
+  db: TributaryStreamApi,
   blockUuid: string,
   newCollectionId: string | null,
   inserter: string,
@@ -407,13 +407,13 @@ export async function moveNote(
 /**
  * Get a note by its version UUID
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param block_uuid The UUID of the note
  * @param version_uuid The UUID of the version to retrieve
  * @returns The note record or null if not found
  */
 export async function getNoteByVersion(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   block_uuid: string,
   version_uuid: string
 ): Promise<Note | null> {
@@ -432,13 +432,13 @@ export async function getNoteByVersion(
 /**
  * Get the version history of a note with position metadata
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param block_uuid The UUID of the note to retrieve version history for
  * @param limit Maximum number of versions to return (default 100)
  * @returns Array of VersionSummary objects ordered by insert_datetime ASC, or empty array if note doesn't exist
  */
 export async function getVersionHistory(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   block_uuid: string,
   limit: number = 100
 ): Promise<VersionSummary[]> {
@@ -478,13 +478,13 @@ export async function getVersionHistory(
  * Uses a single query to count versions before the target and the total,
  * avoiding loading all versions into memory.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param block_uuid The UUID of the note
  * @param version_uuid The UUID of the version to find
  * @returns The VersionSummary for the specified version, or null if not found
  */
 export async function getVersionPosition(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   block_uuid: string,
   version_uuid: string
 ): Promise<VersionSummary | null> {
@@ -537,14 +537,14 @@ export async function getVersionPosition(
  * the tree structure from `prior_version_uuid` links if needed.
  * The first entry at offset 0 is always the authoritative version.
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param block_uuid The UUID of the note
  * @param limit Maximum number of versions to fetch (default 100)
  * @param offset Number of versions to skip (default 0)
  * @returns Array of VersionTreeNode objects, or empty array if no versions exist
  */
 export async function getVersionTree(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   block_uuid: string,
   limit: number = 100,
   offset: number = 0
@@ -573,12 +573,12 @@ export async function getVersionTree(
 /**
  * Fetch a single version by its version_uuid alone (no block_uuid needed).
  *
- * @param db The TributaryStream or TributaryLocal database instance
+ * @param db The TributaryStreamApi or TributaryLocalApi database instance
  * @param version_uuid The UUID of the version to retrieve
  * @returns The Note record or null if not found
  */
 export async function getVersionByUuid(
-  db: TributaryStream | TributaryLocal,
+  db: TributaryStreamApi | TributaryLocalApi,
   version_uuid: string
 ): Promise<Note | null> {
   const result = await db.query(

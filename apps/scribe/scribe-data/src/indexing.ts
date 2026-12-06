@@ -1,4 +1,4 @@
-import { TributaryLocal, createLogger } from 'tributary-client'
+import { type TributaryLocalApi, createLogger } from 'tributary-client'
 import { Note, NoteSlug, BlockSlugInfo, AuthoritativeVersion, NoteTag, NoteSlugRow } from './types'
 import { getLibrary } from './collection.js'
 
@@ -177,12 +177,12 @@ export interface IndexSlugsResult {
  * 3. Extracts tags from authoritative notes
  * 4. Updates the indexed_block, authoritative_version, and block_tag tables
  *
- * @param localDb The TributaryLocal database instance for local operations (index tables)
+ * @param localDb The TributaryLocalApi database instance for local operations (index tables)
  * @param options Indexing options
  * @returns Result indicating how many notes were indexed and if there are more
  */
 export async function indexSlugs(
-  localDb: TributaryLocal,
+  localDb: TributaryLocalApi,
   options: IndexSlugsOptions = {}
 ): Promise<IndexSlugsResult> {
   const limit = options.limit ?? 100
@@ -324,12 +324,12 @@ export async function indexSlugs(
  * Queries the authoritative version of the block for its slug and extracts
  * the title from the body.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param noteUuid The note UUID
  * @returns The note slug or null if not found
  */
 export async function getNoteSlugByUuid(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   noteUuid: string
 ): Promise<BlockSlugInfo | null> {
   const result = await db.query(
@@ -358,12 +358,12 @@ export async function getNoteSlugByUuid(
  * Get all notes matching a slug.
  * Queries the synced block table via authoritative version.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @returns Array of matching note slugs, or empty array if none found
  */
 export async function getNotesBySlug(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string
 ): Promise<NoteSlug[]> {
   const result = await db.query(
@@ -383,12 +383,12 @@ export async function getNotesBySlug(
 
 /**
  * Get note slug by slug (returns first match for backwards compatibility)
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @returns The first matching note slug or null if not found
  */
 export async function getNoteBySlug(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string
 ) {
   const results = await getNotesBySlug(db, slug)
@@ -397,12 +397,12 @@ export async function getNoteBySlug(
 
 /**
  * Get authoritative version for a note
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param noteUuid The note UUID
  * @returns The authoritative version mapping or null if not found
  */
 export async function getAuthoritativeVersionByNoteUuid(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   noteUuid: string
 ): Promise<AuthoritativeVersion | null> {
   const result = await db.query(
@@ -419,22 +419,22 @@ export async function getAuthoritativeVersionByNoteUuid(
 
 /**
  * Get all authoritative versions
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns Array of authoritative version mappings
  */
-export async function getAllAuthoritativeVersions(db: TributaryLocal): Promise<AuthoritativeVersion[]> {
+export async function getAllAuthoritativeVersions(db: TributaryLocalApi): Promise<AuthoritativeVersion[]> {
   const result = await db.query(`SELECT * FROM authoritative_version`, [])
   return (result.rows || []) as AuthoritativeVersion[]
 }
 
 /**
  * Get all tags for a note
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param noteUuid The note UUID
  * @returns Array of tags for the note
  */
 export async function getTagsForNote(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   noteUuid: string
 ): Promise<string[]> {
   const result = await db.query(
@@ -448,12 +448,12 @@ export async function getTagsForNote(
 
 /**
  * Get all notes that have a specific tag
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param tag The tag to search for
  * @returns Array of note UUIDs that have this tag
  */
 export async function getNotesByTag(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   tag: string
 ): Promise<string[]> {
   const result = await db.query(
@@ -467,10 +467,10 @@ export async function getNotesByTag(
 
 /**
  * Get all unique tags
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns Array of all unique tags
  */
-export async function getAllTags(db: TributaryLocal): Promise<string[]> {
+export async function getAllTags(db: TributaryLocalApi): Promise<string[]> {
   const result = await db.query(
     `SELECT DISTINCT tag FROM block_tag`,
     []
@@ -484,10 +484,10 @@ export async function getAllTags(db: TributaryLocal): Promise<string[]> {
  * Get all notes with their titles and slugs.
  * Uses the synced block.slug column and extracts titles from the body.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns Array of notes with titles and slugs, sorted by most recently edited first
  */
-export async function getAllNotesWithTitles(db: TributaryLocal): Promise<NoteSlugRow[]> {
+export async function getAllNotesWithTitles(db: TributaryLocalApi): Promise<NoteSlugRow[]> {
   const result = await db.query(
     `SELECT b.block_uuid, b.slug, b.body, b.insert_datetime, b.collection_id, b.block_type
      FROM block b
@@ -514,12 +514,12 @@ export async function getAllNotesWithTitles(db: TributaryLocal): Promise<NoteSlu
  * Pass null for collectionId to get notes not in any collection (library-root notes).
  * Uses the synced block.slug column and extracts titles from the body.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param collectionId The collection UUID, or null for library-root notes
  * @returns Array of notes with titles and slugs, sorted by most recently edited first
  */
 export async function getNotesInCollectionWithSlugs(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   collectionId: string | null
 ): Promise<NoteSlugRow[]> {
   let resolvedId = collectionId
@@ -570,9 +570,9 @@ export async function getNotesInCollectionWithSlugs(
  * a single slug namespace within each parent). The table is small and
  * derived, so a full DELETE + INSERT is cheap.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  */
-export async function rebuildSlugCollisions(db: TributaryLocal): Promise<void> {
+export async function rebuildSlugCollisions(db: TributaryLocalApi): Promise<void> {
   await db.query(`DELETE FROM slug_collision`, [])
 
   await db.query(`
@@ -599,12 +599,12 @@ export async function rebuildSlugCollisions(db: TributaryLocal): Promise<void> {
  * Get slugs that have collisions within a given parent collection.
  * Returns a Set<string> for O(1) per-item collision checks in listing pages.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param parentId The parent collection UUID
  * @returns Set of slugs that collide within this parent
  */
 export async function getCollidingSlugs(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   parentId: string
 ): Promise<Set<string>> {
   const result = await db.query(
@@ -619,13 +619,13 @@ export async function getCollidingSlugs(
  * Pass null for collectionId to get notes at the library root (collection_id IS NULL).
  * Queries the synced block table directly via authoritative version.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param slug The slug to search for
  * @param collectionId The collection UUID, or null for root-level notes
  * @returns Array of matching note slugs
  */
 export async function getNotesBySlugInCollection(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   slug: string,
   collectionId: string | null
 ): Promise<BlockSlugInfo[]> {
@@ -666,10 +666,10 @@ export async function getNotesBySlugInCollection(
 
 /**
  * Get the last edited time for a library
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns ISO string of the most recent note edit time, or null if no notes exist
  */
-export async function getLastEditedTime(db: TributaryLocal): Promise<string | null> {
+export async function getLastEditedTime(db: TributaryLocalApi): Promise<string | null> {
   const result = await db.query(
     `SELECT MAX(insert_datetime) as last_edited FROM block`,
     []
@@ -685,12 +685,12 @@ export async function getLastEditedTime(db: TributaryLocal): Promise<string | nu
  * This is a convenience function that calls both indexSlugs() and indexSearchVectors()
  * to ensure all indexing is performed together.
  *
- * @param localDb The TributaryLocal database instance
+ * @param localDb The TributaryLocalApi database instance
  * @param options Indexing options
  * @returns Combined result from both indexing operations
  */
 export async function indexAll(
-  localDb: TributaryLocal,
+  localDb: TributaryLocalApi,
   options: IndexSlugsOptions = {}
 ): Promise<IndexSlugsResult> {
   // Import search functions
@@ -731,10 +731,10 @@ export interface LibraryStats {
  * Get summary statistics for a library: total edits (block rows),
  * distinct notes, and named collections.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @returns Counts of edits, notes, and collections
  */
-export async function getLibraryStats(db: TributaryLocal): Promise<LibraryStats> {
+export async function getLibraryStats(db: TributaryLocalApi): Promise<LibraryStats> {
   const result = await db.query(
     `SELECT
        (SELECT COUNT(*)::int FROM block) AS edit_count,
