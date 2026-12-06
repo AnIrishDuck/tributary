@@ -190,3 +190,82 @@ In normal operation, the client will be passed a `TributaryServer(url)` which wi
 However, in testing this enables us to pass in a `FakeServer` which stores all stream entries in memory. Crucially, this `FakeServer` MUST IMPLEMENT THE SAME HASH AND SIGNATURE VALIDATIONS THAT `tributary-server` DOES.
 
 This will ensure smooth operation when we switch from testing to normal usage.
+
+## Worker Mode
+
+In a browser, the whole client — PGlite, stream crypto, and sync — can run in a
+Web Worker so the UI thread never executes a query or replays a sync batch. The
+tab gets a proxy with the same API (`TributaryClientApi`, `TributaryStreamApi`,
+`TributaryLocalApi`), so application code is the same in both modes.
+
+```ts
+// worker.ts
+import { PGlite } from '@electric-sql/pglite'
+import { EncryptedIdbFs, TributaryServer, serveTributaryWorker } from 'tributary-client'
+
+serveTributaryWorker<{ key: Uint8Array; apiUrl: string }>(({ name, config }) => ({
+  db: new PGlite({ fs: new EncryptedIdbFs(name, config.key) as any, relaxedDurability: true }),
+  server: new TributaryServer(config.apiUrl),
+  // Optional: run application code next to the database.
+  setup(ctx) {
+    ctx.handle('app.reindex', async (_tabId, streamId: string) => { /* … */ })
+    ctx.emit('app.ready', true, { sticky: true })
+  },
+}))
+
+// main thread
+import { connectTributaryWorker } from 'tributary-client'
+
+const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+const remote = connectTributaryWorker(worker, { name: 'my-db', config: { key, apiUrl } })
+
+const stream = await remote.client.addWriteKey('app', privateKey)
+await stream.sync(100)                       // fetch, decrypt and replay happen in the worker
+remote.on('app.ready', () => { /* … */ })    // events emitted by setup()
+await remote.call('app.reindex', stream.getId())
+```
+
+### Multiple tabs
+
+Every tab starts its own worker, and the workers for a given `name` elect one
+**leader** using a Web Lock. Only the leader runs the callback passed to
+`serveTributaryWorker` and opens the database; the other tabs' workers relay to
+it over a `BroadcastChannel`. All tabs therefore share one database and one
+set of stream state.
+
+- When the leader's tab closes, another tab's worker acquires the lock, opens
+  the database from IndexedDB and takes over. Calls made during the hand-over
+  wait for the new leader. For calls that were already in flight:
+  - reads and other idempotent calls (`query` with a SELECT, `list`, `get`,
+    `sync`, blob downloads…) are re-sent automatically;
+  - a transaction that had not yet sent its commit is started again and its
+    callback re-run, so **transaction callbacks must be safe to run twice**;
+  - writes (`exec`, a write through `query`, a transaction whose commit was in
+    flight) and application methods reject with `LeaderChangedError`, because
+    the old leader may or may not have applied them.
+
+  Use `remote.onLeaderChange()` to re-send per-tab state (e.g. an auth token).
+- Transactions are serialised across tabs. If a tab closes with a transaction
+  open, the leader rolls it back.
+- `config` must be available in every tab, since any tab's worker may become
+  leader.
+
+### Why not PGliteWorker
+
+`@electric-sql/pglite/worker` forwards every wire-protocol message and every
+lock acquire/release as a separate cross-thread message — 35 messages for one
+stream read. Worker mode here sends one message per API call. See
+`bench/worker-mode` for the benchmark and a real-browser multi-tab test.
+
+### Testing
+
+`FakeWorkerEnvironment` provides in-memory stand-ins for worker ports,
+`BroadcastChannel` and Web Locks, so the full tab → worker → leader path
+(including tab crashes and leader hand-over) can be tested under Node:
+
+```ts
+const env = new FakeWorkerEnvironment()
+const tab = env.spawn({ name: 'db', config: null }, () => ({ db: new PGlite(), server: new FakeServer() }))
+await tab.remote.client.list()
+tab.kill() // simulate the tab closing
+```
