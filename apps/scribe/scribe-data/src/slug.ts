@@ -1,4 +1,4 @@
-import { TributaryLocal } from 'tributary-client'
+import type { TributaryLocalApi } from 'tributary-client'
 import { CollectionSlug, NoteSlug, BlockSlugInfo } from './types'
 import { getCollectionBySlugUnderParent } from './collection.js'
 import { getNotesBySlugInCollection, extractBlockTitle } from './indexing.js'
@@ -55,13 +55,13 @@ export interface PartialResolveResult {
  * match it is returned as 'note' or 'collection'. If multiple entities share the slug
  * (two notes, or a note and a collection), returns type 'collision' with all matches.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param segments Array of slug segments, e.g. ['cooking', 'italian', 'pasta']
  * @param libraryUuid The UUID of the library (root collection)
  * @returns The resolved entity, a collision descriptor, or null if not found
  */
 export async function resolveSlugPath(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   segments: string[],
   libraryUuid: string
 ): Promise<ResolveResult | null> {
@@ -140,13 +140,13 @@ export async function resolveSlugPath(
  * - **Missing parent collections**: one or more intermediate collections
  *   need to be created before the target path can exist.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param segments Array of slug segments, e.g. ['cooking', 'italian', 'pasta']
  * @param libraryUuid The UUID of the library (root collection)
  * @returns Partial resolution info
  */
 export async function resolveSlugPathPartial(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   segments: string[],
   libraryUuid: string
 ): Promise<PartialResolveResult> {
@@ -219,14 +219,14 @@ export interface SuggestSlugsOptions {
  * 1. Resolve 'cooking' as a collection under the library root.
  * 2. Find all notes and collections under 'cooking' whose slug starts with 'ital'.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param segments Array of slug segments, e.g. ['cooking', 'ital']
  * @param libraryUuid The UUID of the library (root collection)
  * @param options Limit and type filter options
  * @returns Array of matching slug suggestions, up to `limit`
  */
 export async function suggestSlugs(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   segments: string[],
   libraryUuid: string,
   options: SuggestSlugsOptions = {}

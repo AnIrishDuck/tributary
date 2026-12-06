@@ -1,4 +1,4 @@
-import { TributaryLocal } from 'tributary-client'
+import type { TributaryLocalApi } from 'tributary-client'
 import { extractTitleFromMarkdown } from './indexing.js'
 
 /**
@@ -35,9 +35,9 @@ export interface TitleLookupResult {
  * The title index is flat across the entire library — two notes with the
  * same title in different collections both map to the same title key.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  */
-export async function rebuildTitleIndex(db: TributaryLocal): Promise<void> {
+export async function rebuildTitleIndex(db: TributaryLocalApi): Promise<void> {
   // Phase 1: Load all collections into memory and build a parent→slug map
   // so we can compute slug paths without N+1 queries.
   const collectionsResult = await db.query(
@@ -148,12 +148,12 @@ export async function rebuildTitleIndex(db: TributaryLocal): Promise<void> {
  * Returns all notes and collections whose title matches, regardless of
  * which collection they are in (flat across the library).
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param title The title to search for
  * @returns Array of matching entities
  */
 export async function lookupByTitle(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   title: string
 ): Promise<TitleLookupResult[]> {
   const result = await db.query(
@@ -181,13 +181,13 @@ export interface SuggestByTitlePrefixOptions {
  * title_index for titles matching a prefix, for typeahead/autocomplete
  * inside `[[ ]]` wikilinks.
  *
- * @param db The TributaryLocal database instance
+ * @param db The TributaryLocalApi database instance
  * @param prefix The title prefix to search for
  * @param options Limit options
  * @returns Array of matching entities, up to `limit`
  */
 export async function suggestByTitlePrefix(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   prefix: string,
   options: SuggestByTitlePrefixOptions = {}
 ): Promise<TitleLookupResult[]> {

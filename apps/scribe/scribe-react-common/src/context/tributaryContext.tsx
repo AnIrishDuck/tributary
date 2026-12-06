@@ -1,5 +1,5 @@
 import React, { createContext, useContext, ReactNode } from 'react'
-import { TributaryClient, createTestServer, type Server } from 'tributary-client'
+import { type TributaryClientApi, createTestServer, type Server, TributaryClient } from 'tributary-client'
 import { PGlite } from '@electric-sql/pglite'
 
 /** Minimal session info exposed to the app. */
@@ -10,7 +10,7 @@ export interface AccountSession {
 
 // Define the context type
 interface TributaryContextType {
-  client: TributaryClient | null
+  client: TributaryClientApi | null
   server: Server | null
   logout: (() => Promise<void>) | null
   clearAccount: (() => Promise<void>) | null
@@ -28,7 +28,7 @@ const TributaryContext = createContext<TributaryContextType>({
 
 // Create a provider component
 interface TributaryProviderProps {
-  client: TributaryClient | null
+  client: TributaryClientApi | null
   server?: Server | null
   logout?: (() => Promise<void>) | null
   clearAccount?: (() => Promise<void>) | null

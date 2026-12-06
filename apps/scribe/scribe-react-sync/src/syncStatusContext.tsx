@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
-import { TributaryClient } from 'tributary-client'
+import type { TributaryClientApi } from 'tributary-client'
 import { SyncStatus, SyncStatusState, defaultSyncStatus } from './types.js'
 import { SyncLoop } from './syncLoop.js'
 
@@ -18,7 +18,7 @@ export interface SyncStatusContextType {
 const SyncStatusContext = createContext<SyncStatusContextType | undefined>(undefined)
 
 export const SyncStatusProvider: React.FC<{
-  client: TributaryClient
+  client: TributaryClientApi
   children: ReactNode
   pollInterval?: number
 }> = ({ client, children, pollInterval = 1000 }) => {

@@ -1,4 +1,4 @@
-import { TributaryLocal } from 'tributary-client'
+import type { TributaryLocalApi } from 'tributary-client'
 import { resolveSlugPath, getLibrary, lookupByTitle } from 'scribe-data'
 import { isSlugLink, isAbsoluteInternalLink } from './links'
 
@@ -45,7 +45,7 @@ function resolveRelativeLink(href: string, collectionSegments: string[]): string
  * are skipped.
  */
 export async function validateLinks(
-  db: TributaryLocal,
+  db: TributaryLocalApi,
   content: string,
   currentSlugPath?: string
 ): Promise<LinkStatusMap> {

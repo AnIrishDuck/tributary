@@ -6,7 +6,7 @@ import {
   CompletionResult,
   Completion,
 } from '@codemirror/autocomplete'
-import { TributaryLocal } from 'tributary-client'
+import type { TributaryLocalApi } from 'tributary-client'
 import { suggestSlugs, suggestByTitlePrefix } from 'scribe-data'
 import type { SlugSuggestion } from 'scribe-data'
 
@@ -69,7 +69,7 @@ const noteLinkCompletionTheme = EditorView.baseTheme({
  */
 export interface NoteLinkCompletionConfig {
   /** Async function that returns the local DB instance. */
-  getDb: () => Promise<TributaryLocal | null>
+  getDb: () => Promise<TributaryLocalApi | null>
   /** Async function that returns the library (root collection) UUID. */
   getLibraryUuid: () => Promise<string | null>
   /**

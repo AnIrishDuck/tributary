@@ -23,3 +23,6 @@ export {
 export { migrate, hasMigration } from './migrations.js';
 export type { Migration, MigratableDb, MigrateOptions } from './migrations.js';
 export { createLogger } from './logger.js';
+export type {
+  TributaryClientApi, TributaryStreamApi, TributaryLocalApi, TributaryBlobApi, TransactionApi, QueryResults,
+} from './api.js';

@@ -1,10 +1,10 @@
 import React from 'react'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import { useBlob } from 'scribe-react-common/src/hooks/useBlob'
 
 export interface ThumbnailImageProps {
   blobHash: string | null
-  stream: TributaryStream | null
+  stream: TributaryStreamApi | null
   alt: string
   className?: string
   width?: number

@@ -1,4 +1,4 @@
-import { TributaryClient, createLogger } from 'tributary-client'
+import { type TributaryClientApi, createLogger } from 'tributary-client'
 import { getCachedLinkedLibraries, seedLinkedLibrariesCache } from './library.js'
 import { getLinkedLibraries } from './collection.js'
 import { localMigrations } from './migrations.js'
@@ -8,14 +8,14 @@ import { LibraryInfo, LibrarySlugResult } from './types.js'
 const { error: logError } = createLogger('scribe-data')
 
 /**
- * Get all libraries tracked by the TributaryClient.
+ * Get all libraries tracked by the TributaryClientApi.
  *
  * Returns a lightweight list of library IDs.  Per-library metadata
  * (lastEdited, libraryTitle) is populated by the sync loop and stored
  * in the linked_libraries cache, so this function never queries
  * individual library DBs.
  */
-export async function getLibraries(client: TributaryClient): Promise<LibraryInfo[]> {
+export async function getLibraries(client: TributaryClientApi): Promise<LibraryInfo[]> {
   const libraryIds = await client.list()
 
   return libraryIds.map(libraryId => ({
@@ -37,7 +37,7 @@ export async function getLibraries(client: TributaryClient): Promise<LibraryInfo
  * Linked streams are NOT initialized here. The sync loop handles stream
  * registration and initialization progressively via round-robin.
  */
-export async function getHomeCollections(client: TributaryClient): Promise<LibraryInfo[] | null> {
+export async function getHomeCollections(client: TributaryClientApi): Promise<LibraryInfo[] | null> {
   const homeStreamId = await client.getHomeStream()
   if (!homeStreamId) {
     return null
@@ -129,7 +129,7 @@ export function resolveLibraryBySlug(
  * and resolve a slug to a library ID.
  */
 export async function resolveLibrarySlug(
-  client: TributaryClient,
+  client: TributaryClientApi,
   slug: string
 ): Promise<LibrarySlugResult> {
   const collections = await getHomeCollections(client)
