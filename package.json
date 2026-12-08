@@ -12,6 +12,7 @@
     "apps/scribe/scribe-react-img",
     "apps/scribe/scribe-react-listing",
     "apps/scribe/scribe-react",
-    "apps/scribe/scribe-react-plugin-wake-lock"
+    "apps/scribe/scribe-react-plugin-wake-lock",
+    "supabase/preview-seed"
   ]
 }
