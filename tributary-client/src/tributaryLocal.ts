@@ -1,8 +1,9 @@
 // TributaryLocal class for local (non-synced) database operations
+import type { TributaryLocalApi } from './api.js';
 import { PGliteInterface } from '@electric-sql/pglite';
 import { logger, debug } from './logger.js';
 
-export class TributaryLocal {
+export class TributaryLocal implements TributaryLocalApi {
   private pglite: PGliteInterface;
   private schemaName: string;
   private searchPathSQL: string;
@@ -27,6 +28,11 @@ export class TributaryLocal {
    * @param table The short table name
    * @returns The fully qualified table name with schema
    */
+  /** The unquoted schema name this instance is scoped to. */
+  getSchemaName(): string {
+    return this.schemaName;
+  }
+
   getFullTable(table: string): string {
     return `"${this.schemaName}"."${table}"`;
   }

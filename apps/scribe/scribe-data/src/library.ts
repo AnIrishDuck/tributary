@@ -1,4 +1,4 @@
-import { TributaryClient, TributaryStream, TributaryLocal } from 'tributary-client'
+import type { TributaryClientApi, TributaryStreamApi, TributaryLocalApi } from 'tributary-client'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
 import { syncedMigrations, localMigrations, migrateAddPlugins } from './migrations.js'
@@ -8,7 +8,7 @@ import { LinkedLibrary, PluginEntry } from './types.js'
 /**
  * Internal helper: run synced + local migrations and create the root collection.
  */
-async function initLibrary(stream: TributaryStream, name: string): Promise<void> {
+async function initLibrary(stream: TributaryStreamApi, name: string): Promise<void> {
   await syncedMigrations(stream)
   await localMigrations(stream.local())
   await createCollection(stream, { title: name, inserter: 'user' })
@@ -25,10 +25,10 @@ async function initLibrary(stream: TributaryStream, name: string): Promise<void>
  * @returns The stream and its streamId
  */
 export async function createHomeLibrary(
-  client: TributaryClient,
+  client: TributaryClientApi,
   name: string,
   keyPair: { publicKey: Uint8Array; secretKey: Uint8Array }
-): Promise<{ stream: TributaryStream; streamId: string }> {
+): Promise<{ stream: TributaryStreamApi; streamId: string }> {
   const stream = await client.addWriteKey('scribe', keyPair.secretKey)
   await initLibrary(stream, name)
   await stream.sync(1000)
@@ -51,10 +51,10 @@ export async function createHomeLibrary(
  * @returns The stream, streamId, private key, and URL prefix
  */
 export async function createLibrary(
-  client: TributaryClient,
+  client: TributaryClientApi,
   name: string,
-  homeStream: TributaryStream
-): Promise<{ stream: TributaryStream; streamId: string; privateKeyBase64: string; prefix: string }> {
+  homeStream: TributaryStreamApi
+): Promise<{ stream: TributaryStreamApi; streamId: string; privateKeyBase64: string; prefix: string }> {
   const kp = nacl.sign.keyPair()
 
   const stream = await client.addWriteKey('scribe', kp.secretKey)
@@ -92,9 +92,9 @@ export async function createLibrary(
  * @returns The stream, streamId, and URL prefix
  */
 export async function importLibrary(
-  client: TributaryClient,
+  client: TributaryClientApi,
   privateKeyBase64: string
-): Promise<{ stream: TributaryStream; streamId: string; prefix: string }> {
+): Promise<{ stream: TributaryStreamApi; streamId: string; prefix: string }> {
   const privateKey = base64url.decode(privateKeyBase64)
 
   const stream = await client.addWriteKey('scribe', privateKey)
@@ -139,11 +139,11 @@ export async function importLibrary(
  * Upsert a linked library cache entry on the home stream's local DB.
  * Called by the sync loop after syncing a linked library.
  *
- * @param homeLocal The TributaryLocal instance for the home stream
+ * @param homeLocal The TributaryLocalApi instance for the home stream
  * @param data The linked library metadata to cache
  */
 export async function upsertLinkedLibrary(
-  homeLocal: TributaryLocal,
+  homeLocal: TributaryLocalApi,
   data: {
     stream_id: string
     title: string
@@ -167,11 +167,11 @@ export async function upsertLinkedLibrary(
  * Get all cached linked libraries from the home stream's local DB.
  * Returns an empty array if the table doesn't exist or has no rows.
  *
- * @param homeLocal The TributaryLocal instance for the home stream
+ * @param homeLocal The TributaryLocalApi instance for the home stream
  * @returns Array of cached linked library records, sorted by title
  */
 export async function getCachedLinkedLibraries(
-  homeLocal: TributaryLocal
+  homeLocal: TributaryLocalApi
 ): Promise<LinkedLibrary[]> {
   try {
     const result = await homeLocal.query(
@@ -190,12 +190,12 @@ export async function getCachedLinkedLibraries(
  * Inserts entries for all linked collections that don't already have a cache row.
  * This bootstraps the cache so the home page can render immediately on first load.
  *
- * @param homeStream The TributaryStream for the home library
- * @param homeLocal The TributaryLocal for the home library
+ * @param homeStream The TributaryStreamApi for the home library
+ * @param homeLocal The TributaryLocalApi for the home library
  */
 export async function seedLinkedLibrariesCache(
-  homeStream: TributaryStream,
-  homeLocal: TributaryLocal
+  homeStream: TributaryStreamApi,
+  homeLocal: TributaryLocalApi
 ): Promise<void> {
   const linked = await getLinkedLibraries(homeStream)
   const now = new Date().toISOString()
@@ -217,9 +217,9 @@ export async function seedLinkedLibrariesCache(
  * complete for the stream — it creates a synced blob if the table is missing,
  * which is safe because no more remote blobs can arrive and interleave.
  *
- * @param stream The TributaryStream for the library
+ * @param stream The TributaryStreamApi for the library
  */
-export async function ensurePluginTable(stream: TributaryStream): Promise<void> {
+export async function ensurePluginTable(stream: TributaryStreamApi): Promise<void> {
   try {
     await stream.query('SELECT 1 FROM library_plugins LIMIT 0', [])
   } catch {
@@ -234,20 +234,20 @@ export async function ensurePluginTable(stream: TributaryStream): Promise<void> 
  * Call this only when sync is complete for the stream — it may create synced
  * blobs, which is safe because no more remote blobs can arrive and interleave.
  *
- * @param stream The TributaryStream for the library
+ * @param stream The TributaryStreamApi for the library
  */
-export async function ensureSyncedMigrations(stream: TributaryStream): Promise<void> {
+export async function ensureSyncedMigrations(stream: TributaryStreamApi): Promise<void> {
   await syncedMigrations(stream)
 }
 
 /**
  * Get all plugin entries for a library, ordered by sort_order.
  *
- * @param stream The TributaryStream for the library
+ * @param stream The TributaryStreamApi for the library
  * @returns Array of plugin entries sorted by sort_order
  */
 export async function getLibraryPlugins(
-  stream: TributaryStream
+  stream: TributaryStreamApi
 ): Promise<PluginEntry[]> {
   const result = await stream.query(
     `SELECT plugin_url, config_json, sort_order
@@ -262,11 +262,11 @@ export async function getLibraryPlugins(
  * Replace all plugin entries for a library.
  * Deletes existing entries and inserts the new list, preserving order.
  *
- * @param stream The TributaryStream for the library
+ * @param stream The TributaryStreamApi for the library
  * @param entries The plugin entries to store (order determines sort_order)
  */
 export async function setLibraryPlugins(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   entries: Array<{ plugin_url: string; config_json?: string }>
 ): Promise<void> {
   // Ensure the table exists (intentional user write — synced migration is OK here)

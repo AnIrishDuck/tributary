@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import type { TributaryClient } from 'tributary-client'
+import type { TributaryClientApi } from 'tributary-client'
 import type { PluginEntry, ScribePlugin } from './types'
 import { loadPlugin as defaultLoadPlugin } from './loadPlugin'
 import { getLibraryPlugins, type PluginEntry as DbPluginEntry } from 'scribe-data'
@@ -11,7 +11,7 @@ type LoadPluginFn = (entry: PluginEntry) => Promise<ScribePlugin | null>
  * Returns an empty array while loading or if no plugins are configured.
  */
 export function useLibraryPlugins(
-  client: TributaryClient | null,
+  client: TributaryClientApi | null,
   libraryId: string | undefined,
   loadPluginFn: LoadPluginFn = defaultLoadPlugin
 ): ScribePlugin[] {

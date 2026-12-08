@@ -1,3 +1,4 @@
+import type { TributaryBlobApi } from './api.js';
 import nacl from 'tweetnacl'
 import {
   BLOB_CHUNK_SIZE,
@@ -15,7 +16,7 @@ import type { Server, ObjectBlobMetadata } from './server.js'
 const ENCRYPTED_CHUNK_SIZE =
   BLOB_CHUNK_SIZE + nacl.secretbox.nonceLength + nacl.secretbox.overheadLength
 
-export class TributaryBlob {
+export class TributaryBlob implements TributaryBlobApi {
   private server: Server
   private readKey: Uint8Array
 

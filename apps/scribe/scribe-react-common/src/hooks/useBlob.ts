@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 
 /** Module-level cache: blobHash → objectUrl */
 const blobCache = new Map<string, string>()
@@ -40,7 +40,7 @@ export interface UseBlobResult {
  */
 export function useBlob(
   blobHash: string | null,
-  stream: TributaryStream | null,
+  stream: TributaryStreamApi | null,
 ): UseBlobResult {
   const [objectUrl, setObjectUrl] = useState<string | null>(
     blobHash ? blobCache.get(blobHash) ?? null : null,

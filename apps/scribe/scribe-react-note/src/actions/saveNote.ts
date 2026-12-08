@@ -1,9 +1,9 @@
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import * as scribeData from 'scribe-data'
 import type { Note } from 'scribe-data'
 
 export async function saveNote(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   content: string,
   inserter: string = 'web-ui',
   blockUuid?: string,

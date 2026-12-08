@@ -16,7 +16,7 @@ import { readDroppedItems } from 'scribe-react-img/src/utils/readFolderEntries'
 import { buildUploadPlan } from 'scribe-react-img/src/utils/buildUploadPlan'
 import BulkUploadDialog from 'scribe-react-img/src/components/BulkUploadDialog'
 import { EditCollectionModal } from 'scribe-react-common/src/components/EditCollectionModal'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 
 interface NoteListViewProps {
   collections: { collection: Collection; slug: string | null }[]
@@ -69,7 +69,7 @@ const NoteListView: React.FC<NoteListViewProps> = ({
 
   const [bulkPlan, setBulkPlan] = useState<BulkUploadPlan | null>(null)
   const [bulkFiles, setBulkFiles] = useState<Map<number, File>>(new Map())
-  const [bulkStream, setBulkStream] = useState<TributaryStream | null>(null)
+  const [bulkStream, setBulkStream] = useState<TributaryStreamApi | null>(null)
 
   const handleBulkDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()

@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { SupabaseClient, Session } from '@supabase/supabase-js'
-import { TributaryClient, deriveAuthKey, deriveStreamSeed } from 'tributary-client'
+import { type TributaryClientApi, deriveAuthKey, deriveStreamSeed } from 'tributary-client'
 import nacl from 'tweetnacl'
 import { CONFIG } from '../config'
 import { createHomeLibrary } from 'scribe-data'
@@ -9,7 +9,7 @@ import { LockClosedIcon } from '@heroicons/react/24/outline'
 interface SetPasswordPageProps {
   supabase: SupabaseClient
   session: Session
-  client: TributaryClient
+  client: TributaryClientApi
   onComplete: () => void
 }
 

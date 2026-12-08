@@ -1,4 +1,5 @@
 // Main TributaryClient class that manages multiple streams
+import type { TributaryClientApi } from './api.js';
 import { PGlite, PGliteInterface } from '@electric-sql/pglite';
 import { Server } from './server.js';
 import { TributaryStream, SyncStatus, SyncError } from './tributaryStream.js';
@@ -7,7 +8,7 @@ import { logger, warn, error, info, debug } from './logger.js';
 import { computeHash } from './hashUtils.js';
 import * as base64url from 'urlsafe-base64';
 
-export class TributaryClient {
+export class TributaryClient implements TributaryClientApi {
   private pglite: PGliteInterface;
   private server: Server;
   private streams: Map<string, TributaryStream> = new Map();

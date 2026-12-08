@@ -1,4 +1,4 @@
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 
 // Re-export generic storage utilities from tributary-client
 export { estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from 'tributary-client'
@@ -15,7 +15,7 @@ export interface LibraryStorageEstimate {
  * Estimate storage for a single library (stream), including its note count.
  */
 export async function estimateLibraryStorage(
-  stream: TributaryStream
+  stream: TributaryStreamApi
 ): Promise<LibraryStorageEstimate> {
   const { estimatedBytes } = await stream.estimateStorage()
   const noteCount = await countNotes(stream)
@@ -28,9 +28,9 @@ export async function estimateLibraryStorage(
 }
 
 /**
- * Count distinct notes in a stream via its TributaryStream handle.
+ * Count distinct notes in a stream via its TributaryStreamApi handle.
  */
-async function countNotes(stream: TributaryStream): Promise<number> {
+async function countNotes(stream: TributaryStreamApi): Promise<number> {
   try {
     const result: any = await stream.query(
       `SELECT COUNT(DISTINCT block_uuid)::int AS cnt FROM block`
