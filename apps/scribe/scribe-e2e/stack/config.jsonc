@@ -1,0 +1,63 @@
+// Supabase config for the throwaway end-to-end test stack.
+//
+// This is NOT the production project's config. scripts/stack.mjs copies it
+// into .stack/project/supabase/ together with the repo's migrations and
+// bundled edge functions, then runs `supabase start --workdir .stack/project`.
+//
+// Ports are in the 55xxx range (instead of Supabase's default 54xxx) so the
+// test stack never collides with a developer's own `supabase start`.
+// Any key not listed here takes the Supabase CLI default.
+{
+  "project_id": "tributary-e2e",
+
+  "api": {
+    "enabled": true,
+    "port": 55321,
+    "schemas": ["public", "graphql_public"],
+    "extra_search_path": ["public", "extensions"],
+    "max_rows": 1000
+  },
+
+  "db": {
+    "port": 55322,
+    "shadow_port": 55320,
+    "major_version": 17,
+    "seed": { "enabled": false }
+  },
+
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false, "port": 55323 },
+  "analytics": { "enabled": false, "port": 55327 },
+
+  // Mailpit captures every email the stack sends (password resets etc.).
+  "local_smtp": { "enabled": true, "port": 55324 },
+
+  "storage": {
+    "enabled": true,
+    "file_size_limit": "50MiB",
+    // Used by the blob edge function (supabase/functions/shared/blobRoutes.ts).
+    "buckets": {
+      "tributary-blobs": { "public": false }
+    }
+  },
+
+  "auth": {
+    "enabled": true,
+    // Must match APP_PORT in scripts/stack.mjs: recovery links redirect here.
+    "site_url": "http://127.0.0.1:55300",
+    "additional_redirect_urls": ["http://127.0.0.1:55300/"],
+    "jwt_expiry": 3600,
+    "enable_signup": true,
+    "email": {
+      "enabled": true,
+      "enable_confirmations": false
+    }
+  },
+
+  "edge_runtime": {
+    "enabled": true,
+    "policy": "per_worker",
+    "inspector_port": 55083,
+    "deno_version": 2
+  }
+}
