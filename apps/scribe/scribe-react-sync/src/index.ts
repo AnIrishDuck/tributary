@@ -4,5 +4,5 @@ export { SyncStatusProvider, WorkerSyncStatusProvider, useSyncStatus, useSyncSta
 export type { SyncStatusContextType } from './syncStatusContext.js'
 export type { SyncStatus, SyncFocus, SyncStatusState } from './types.js'
 export { defaultSyncStatus } from './types.js'
-export { hostSyncLoop, SYNC_STATUS_EVENT, SYNC_ATTACH, SYNC_DETACH, SYNC_WAKE } from './workerSync.js'
-export type { TabSyncState, HostSyncOptions } from './workerSync.js'
+export { scribeSyncCompanion, SCRIBE_SYNC_STATUS_EVENT, SCRIBE_APP_ID } from './workerSync.js'
+export type { ScribeSyncCompanionOptions } from './workerSync.js'

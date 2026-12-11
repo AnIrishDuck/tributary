@@ -3,12 +3,11 @@ import { RouterProvider, createHashRouter } from 'react-router'
 import { routes } from './route'
 import { TributaryProvider } from 'scribe-react-common/src/context/tributaryContext'
 import { WorkerSyncStatusProvider } from 'scribe-react-sync/src/syncStatusContext'
-import { type TributaryClientApi, type RemoteTributary, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, requestPersistentStorage } from 'tributary-client'
+import { type TributaryClientApi, type RemoteTributary, AUTH_REFRESH_EVENT, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, requestPersistentStorage } from 'tributary-client'
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
 import { openTributary, closeTributary, wipeDatabase } from './db/persistence'
-import { AUTH_REFRESH_NEEDED, AUTH_SET_TOKEN } from './db/workerConfig'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
@@ -519,27 +518,24 @@ function App() {
 
         // Keep write token fresh on session changes
         if (supabaseAuth) {
-          // Proactively update token when Supabase auto-refreshes it
+          // Proactively update token when Supabase auto-refreshes it. The
+          // connection remembers the token and hands it to whichever tab's
+          // worker owns the database, including after that changes.
           const pushToken = (token: string | undefined) => {
-            newRemote.call(AUTH_SET_TOKEN, token).catch((err) => {
+            newRemote.setAuthToken(token).catch((err) => {
               console.error('Failed to pass auth token to worker:', err)
             })
           }
-          let latestToken = session?.access_token ?? undefined
           const { data: { subscription } } = supabaseAuth.auth.onAuthStateChange((_event, session) => {
-            latestToken = session?.access_token ?? undefined
-            newServer.setWriteAuthToken(latestToken)
-            pushToken(latestToken)
+            const token = session?.access_token ?? undefined
+            newServer.setWriteAuthToken(token)
+            pushToken(token)
           })
-
-          // The worker that owns the database can change (another tab's worker
-          // takes over when the leader's tab closes); make sure whichever one
-          // leads has our current token.
-          const offLeader = newRemote.onLeaderChange(() => pushToken(latestToken))
+          pushToken(session?.access_token ?? undefined)
 
           // The worker has no access to the Supabase session; when its server
           // connection gets a 401 it asks the tabs to refresh.
-          const offRefresh = newRemote.on(AUTH_REFRESH_NEEDED, async () => {
+          const offRefresh = newRemote.on(AUTH_REFRESH_EVENT, async () => {
             const { data, error } = await supabaseAuth!.auth.refreshSession()
             pushToken(error || !data.session ? undefined : data.session.access_token)
           })
@@ -554,7 +550,6 @@ function App() {
 
           return () => {
             subscription.unsubscribe()
-            offLeader()
             offRefresh()
           }
         }

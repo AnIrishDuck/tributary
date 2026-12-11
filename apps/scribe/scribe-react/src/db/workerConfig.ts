@@ -15,8 +15,3 @@ export interface ScribeWorkerConfig {
    */
   encryptionKey?: Uint8Array
 }
-
-/** RPC: give the worker's server connection a fresh access token. */
-export const AUTH_SET_TOKEN = 'auth.setToken'
-/** Event: the worker got a 401 and needs a tab to refresh the session. */
-export const AUTH_REFRESH_NEEDED = 'auth.refreshNeeded'
