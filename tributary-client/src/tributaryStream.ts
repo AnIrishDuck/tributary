@@ -1,4 +1,5 @@
 // TributaryStream class for managing individual streams
+import type { TributaryStreamApi } from './api.js';
 import { PGliteInterface } from '@electric-sql/pglite';
 import nacl from 'tweetnacl';
 import * as base64url from 'urlsafe-base64';
@@ -61,7 +62,7 @@ export interface SyncError {
   params: string | null;
 }
 
-export class TributaryStream {
+export class TributaryStream implements TributaryStreamApi {
   private pglite: PGliteInterface;
   private server: Server;
   private privateKey: Uint8Array;

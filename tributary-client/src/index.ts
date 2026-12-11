@@ -13,7 +13,7 @@ export type { StreamStorageEstimate, QuotaEstimate } from './storage.js';
 export { estimateStreamStorageBytes, estimateQuota, isStoragePersistent, requestPersistentStorage, queryPersistentStoragePermission } from './storage.js';
 export { computeHash } from './hashUtils.js';
 export { deriveAuthKey, deriveStreamSeed, deriveStorageKey } from './kdf.js';
-export { EncryptedIdbFs, createEncryptedIdbfs, encryptBlob, decryptBlob } from './encryptedIdbFs.js';
+export { EncryptedIdbFs, FlushOnCloseIdbFs, createEncryptedIdbfs, encryptBlob, decryptBlob } from './encryptedIdbFs.js';
 export {
   createNodeFileReader,
   createBrowserFileReader,
@@ -23,3 +23,6 @@ export {
 export { migrate, hasMigration } from './migrations.js';
 export type { Migration, MigratableDb, MigrateOptions } from './migrations.js';
 export { createLogger } from './logger.js';
+export type {
+  TributaryClientApi, TributaryStreamApi, TributaryLocalApi, TributaryBlobApi, TransactionApi, QueryResults,
+} from './api.js';

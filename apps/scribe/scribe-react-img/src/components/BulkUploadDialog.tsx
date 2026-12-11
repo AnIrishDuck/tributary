@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo } from 'react'
 import { XMarkIcon, CheckIcon } from '@heroicons/react/24/outline'
-import { TributaryStream } from 'tributary-client'
+import type { TributaryStreamApi } from 'tributary-client'
 import { SortMenu, SortOptions } from 'scribe-react-common/src/components/SortMenu'
 import {
   ensureBulkCollections,
@@ -21,7 +21,7 @@ interface ImageRowStatus {
 export interface BulkUploadDialogProps {
   plan: BulkUploadPlan
   files: Map<number, File>
-  stream: TributaryStream
+  stream: TributaryStreamApi
   onComplete: () => void
   onCancel: () => void
 }

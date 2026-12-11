@@ -1,4 +1,4 @@
-import { TributaryStream, TributaryLocal, migrate } from 'tributary-client'
+import { type TributaryStreamApi, type TributaryLocalApi, migrate } from 'tributary-client'
 import type { Migration, MigratableDb, MigrateOptions } from 'tributary-client'
 
 // ---------------------------------------------------------------------------
@@ -222,7 +222,7 @@ export const localMigrationList: Migration[] = [
  * tests can create a stream at an earlier schema version.
  */
 export async function syncedMigrations(
-  stream: TributaryStream,
+  stream: TributaryStreamApi,
   options?: Pick<MigrateOptions, 'before'>
 ): Promise<void> {
   await migrate(stream, syncedMigrationList, options)
@@ -232,7 +232,7 @@ export async function syncedMigrations(
  * Create local-only tables (NOT synchronized).
  * This should be called on EVERY client after loading a library.
  */
-export async function localMigrations(local: TributaryLocal): Promise<void> {
+export async function localMigrations(local: TributaryLocalApi): Promise<void> {
   await migrate(local, localMigrationList)
 }
 
@@ -247,13 +247,13 @@ export async function localMigrations(local: TributaryLocal): Promise<void> {
 /**
  * Convenience function: run both synced and local migrations.
  */
-export async function up(syncedDb: TributaryStream, localDb: TributaryLocal): Promise<void> {
+export async function up(syncedDb: TributaryStreamApi, localDb: TributaryLocalApi): Promise<void> {
   await syncedMigrations(syncedDb)
   await localMigrations(localDb)
 }
 
 export async function schemaReady(
-  db: TributaryStream | TributaryLocal
+  db: TributaryStreamApi | TributaryLocalApi
 ): Promise<boolean> {
   try {
     await db.query('SELECT 1 FROM block LIMIT 0', [])

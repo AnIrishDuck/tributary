@@ -1,4 +1,4 @@
-import { TributaryLocal, createLogger } from 'tributary-client'
+import { type TributaryLocalApi, createLogger } from 'tributary-client'
 import { extractTitleFromMarkdown } from './indexing.js'
 
 const { info, error: logError } = createLogger('scribe-data')
@@ -161,12 +161,12 @@ export function extractSearchableText(body: string): string {
  * 3. Creates a PostgreSQL tsvector for full-text search
  * 4. Stores the search vector in the block_search_index table
  * 
- * @param localDb The TributaryLocal database instance
+ * @param localDb The TributaryLocalApi database instance
  * @param options Indexing options
  * @returns Result indicating how many notes were indexed and if there are more
  */
 export async function indexSearchVectors(
-  localDb: TributaryLocal,
+  localDb: TributaryLocalApi,
   options: IndexSearchOptions = {}
 ): Promise<IndexSearchResult> {
   const limit = options.limit ?? 100
@@ -293,7 +293,7 @@ export async function indexSearchVectors(
  * Uses PostgreSQL's full-text search capabilities to find notes matching the query.
  * Returns results ranked by relevance with highlighted snippets.
  * 
- * @param localDb The TributaryLocal database instance
+ * @param localDb The TributaryLocalApi database instance
  * @param query The search query (can be multiple words)
  * @param options Search options (limit, offset)
  * @returns Array of search results ordered by relevance
@@ -303,7 +303,7 @@ export async function indexSearchVectors(
  * // Returns notes containing "javascript" and "tutorial", ranked by relevance
  */
 export async function searchNotes(
-  localDb: TributaryLocal,
+  localDb: TributaryLocalApi,
   query: string,
   options: SearchOptions = {}
 ): Promise<SearchResult[]> {

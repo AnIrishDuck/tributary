@@ -3,7 +3,7 @@ import { RouterProvider, createHashRouter } from 'react-router'
 import { routes } from './route'
 import { TributaryProvider } from 'scribe-react-common/src/context/tributaryContext'
 import { SyncStatusProvider } from 'scribe-react-common/src/context/syncStatusContext'
-import { TributaryClient, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, requestPersistentStorage } from 'tributary-client'
+import { type TributaryClientApi, TributaryServer, deriveAuthKey, deriveStreamSeed, deriveStorageKey, TributaryClient, requestPersistentStorage } from 'tributary-client'
 import { createClient as createSupabaseClient, SupabaseClient, Session } from '@supabase/supabase-js'
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
@@ -28,7 +28,7 @@ if (CONFIG.SUPABASE_PROJECT_URL && CONFIG.API_KEY) {
 const initialPasswordRecovery = window.location.hash.includes('type=recovery')
 
 // Singleton to prevent multiple PGlite instances (WASM can only load once)
-let clientPromise: Promise<{ client: TributaryClient; server: TributaryServer }> | null = null
+let clientPromise: Promise<{ client: TributaryClientApi; server: TributaryServer }> | null = null
 
 /** Derive the per-account IndexedDB database name. */
 function accountDbName(session: Session | null): string {
@@ -354,7 +354,7 @@ function PasswordReentryScreen({ email, onLogin }: { email: string; onLogin: (re
 }
 
 function App() {
-  const [client, setClient] = useState<TributaryClient | null>(null)
+  const [client, setClient] = useState<TributaryClientApi | null>(null)
   const [server, setServer] = useState<TributaryServer | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!supabaseAuth) // skip auth gate if no supabase auth

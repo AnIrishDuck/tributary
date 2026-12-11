@@ -544,8 +544,33 @@ export class EncryptedIdbFs extends IdbFs {
   // FS.syncfs() which delegates to mount.type.syncfs(), i.e. our idbfs.
 
   async closeFs() {
+    // PGlite.close() neither waits for a pending relaxed-durability flush nor
+    // performs a final one, so do it here before the connection goes away.
+    await this.syncToFs()
     const db = this.idbfs?.dbs?.[`/pglite/${this.dataDir}`]
     if (db) db.close()
     this.pg?.Module?.FS?.quit()
+  }
+}
+
+/**
+ * PGlite's plain (unencrypted) IndexedDB filesystem, with a final flush on
+ * close.
+ *
+ * Use this instead of `dataDir: 'idb://name'` whenever `relaxedDurability` is
+ * on. With relaxed durability PGlite writes to IndexedDB after a query has
+ * already resolved, and `close()` does not wait for that write or issue a
+ * last one — so closing shortly after writing can leave IndexedDB holding a
+ * partial, inconsistent copy of the data directory.
+ */
+export class FlushOnCloseIdbFs extends IdbFs {
+  /** @param dataDir Storage name, e.g. "scribe-db" (the part after `idb://`). */
+  constructor(dataDir: string) {
+    super(dataDir)
+  }
+
+  async closeFs(): Promise<void> {
+    await this.syncToFs()
+    await super.closeFs()
   }
 }
