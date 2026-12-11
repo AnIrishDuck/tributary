@@ -14,8 +14,10 @@ import type { StreamStorageEstimate } from '../storage.js';
 import { SyncRequiredError, type SyncError, type SyncStatus } from '../tributaryStream.js';
 import {
   LeaderChangedError,
-  type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type WireError, type WireSyncStatus,
+  type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type SyncAttachState, type WireError,
+  type WireSyncStatus,
 } from './protocol.js';
+import type { SyncControl, TributaryConnection } from './connection.js';
 
 function reviveError(wire: WireError): Error {
   let error: Error;
@@ -66,6 +68,8 @@ function isReadQuery(sql: unknown): boolean {
 /** Calls with the same outcome however many times they run. */
 const IDEMPOTENT_METHODS = new Set([
   'events.snapshot',
+  // These set state rather than change it: sending one twice is harmless.
+  'sync.attach', 'sync.detach', 'sync.wake', 'auth.setToken',
   'client.addWriteKey', 'client.get', 'client.getLocal', 'client.getWriteKey', 'client.list',
   'client.setHomeStream', 'client.getHomeStream', 'client.sync', 'client.getErrors',
   'stream.sync', 'stream.estimateStorage', 'stream.getErrors',
@@ -333,8 +337,12 @@ export interface LeaderInfo {
  * A tab's connection to its Tributary worker. Create one with
  * connectTributaryWorker().
  */
-export class RemoteTributary {
+export class RemoteTributary implements TributaryConnection {
   readonly client: RemoteTributaryClient;
+  readonly sync: SyncControl;
+  /** What this tab last asked of background sync; a new leader has to be told again. */
+  private syncState: SyncAttachState | null = null;
+  private authToken: { value: string | undefined } | null = null;
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private listeners = new Map<string, Set<(payload: any) => void>>();
@@ -348,6 +356,19 @@ export class RemoteTributary {
 
   constructor(private port: PortLike) {
     this.client = new RemoteTributaryClient((method, ...args) => this.call(method, ...args));
+    this.sync = {
+      attach: async (state) => {
+        this.syncState = { appId: state.appId, hidden: !!state.hidden, focus: state.focus ?? null };
+        await this.call('sync.attach', this.syncState);
+      },
+      detach: async () => {
+        this.syncState = null;
+        await this.call('sync.detach');
+      },
+      wake: async () => {
+        await this.call('sync.wake');
+      },
+    };
     port.addEventListener('message', (ev) => this.onMessage(ev.data as PortMessage));
   }
 
@@ -369,9 +390,14 @@ export class RemoteTributary {
     } else if (msg.k === 'closed') {
       this.resolveClosed?.();
     } else if (msg.k === 'leader') {
+      const replaced = this.currentLeader !== null && this.currentLeader.id !== msg.id;
       this.currentLeader = { id: msg.id, self: msg.self };
       this.stickySeq.clear(); // sequence numbers are per leader
       for (const fn of this.leaderListeners) fn(this.currentLeader);
+      // The host keeps per-client state in memory, so a new one starts blank.
+      // (Calls made before the first leader existed were queued, not lost.)
+      if (replaced && this.authToken) this.call('auth.setToken', this.authToken.value).catch(() => {});
+      if (replaced && this.syncState) this.call('sync.attach', this.syncState).catch(() => {});
       // A new leader starts with its own state; pick up what it remembers.
       this.call('events.snapshot').then(
         (snapshot: Record<string, { payload: unknown; seq: number }>) => {
@@ -393,13 +419,14 @@ export class RemoteTributary {
   }
 
   /**
-   * Invoke a core method or one the application registered with
-   * HostContext.handle().
+   * Invoke a host protocol method directly. Application code should not need
+   * this: everything in the protocol is reachable through `client`, `sync`,
+   * `setAuthToken()`, `on()` and `publish()`.
    *
-   * If the leader goes away mid-call, reads and other idempotent core calls
-   * are transparently re-sent to the new leader. Writes and application
-   * methods reject with LeaderChangedError, since only the caller knows
-   * whether repeating them is safe.
+   * If the leader goes away mid-call, reads and other idempotent calls are
+   * transparently re-sent to the new leader. Writes reject with
+   * LeaderChangedError, since only the caller knows whether repeating them is
+   * safe.
    */
   async call(method: string, ...args: unknown[]): Promise<any> {
     for (let attempt = 0; ; attempt++) {
@@ -427,7 +454,20 @@ export class RemoteTributary {
   }
 
   /**
-   * Subscribe to an event emitted by the application's host code. For sticky
+   * Remember `token` and hand it to the host, now and again whenever another
+   * tab's worker takes over as leader.
+   */
+  async setAuthToken(token: string | undefined): Promise<void> {
+    this.authToken = { value: token };
+    await this.call('auth.setToken', token);
+  }
+
+  async publish(name: string, payload: unknown, options?: { sticky?: boolean }): Promise<void> {
+    await this.call('events.publish', name, payload, !!options?.sticky);
+  }
+
+  /**
+   * Subscribe to a host event or one another client published. For sticky
    * events the latest value already seen is delivered immediately.
    */
   on<T = unknown>(name: string, listener: (payload: T) => void): () => void {

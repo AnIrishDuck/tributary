@@ -5,8 +5,10 @@ import { PGlite } from '@electric-sql/pglite';
 import nacl from 'tweetnacl';
 import * as base64url from 'urlsafe-base64';
 import {
-  FakeServer, FakeWorkerEnvironment, LeaderChangedError, SyncRequiredError, TributaryClient, migrate,
-  type FakeTab, type HostContext, type Migration, type WorkerResources,
+  AUTH_REFRESH_EVENT, FakeServer, FakeWorkerEnvironment, LeaderChangedError, SYNC_PROGRESS_EVENT, SYNC_STATUS_EVENT,
+  SyncRequiredError, TributaryClient, migrate,
+  type FakeTab, type Migration, type ServeOptions, type SyncProgress, type SyncState, type SyncTuning,
+  type TributaryConnection, type WorkerResources,
 } from '../src/index';
 
 function newKey(): { privateKey: string; id: string } {
@@ -25,21 +27,60 @@ const waitFor = async (check: () => boolean, what: string) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 
+/** A server whose writes can be made to hang, to catch calls mid-flight. */
+class StallingServer extends FakeServer {
+  stallWrites = false;
+  override async storeBlob(...args: Parameters<FakeServer['storeBlob']>) {
+    if (this.stallWrites) await new Promise(() => {});
+    return super.storeBlob(...args);
+  }
+}
+
+/** A server that counts how often it is asked what is new. */
+class CountingServer extends FakeServer {
+  polls = 0;
+  /** While set, the server is unreachable. */
+  down = false;
+  override async getBlobsArrow(...args: Parameters<FakeServer['getBlobsArrow']>) {
+    this.polls++;
+    if (this.down) throw new Error('server unreachable');
+    return super.getBlobsArrow(...args);
+  }
+}
+
+/** A server with per-user write tokens, like TributaryServer. */
+class TokenServer extends FakeServer {
+  tokens: Array<string | undefined> = [];
+  refresher: (() => Promise<string | undefined>) | null = null;
+  setWriteAuthToken(token: string | undefined) {
+    this.tokens.push(token);
+  }
+  setAuthTokenRefresher(refresher: () => Promise<string | undefined>) {
+    this.refresher = refresher;
+  }
+}
+
+/** Fast enough for tests; hidden clients effectively never sync again. */
+const FAST: SyncTuning = { activeDelay: 1, idleDelay: 5, hiddenDelay: 3_600_000, errorDelay: 5 };
+
 describe('worker mode', () => {
   let tabs: FakeTab[] = [];
   let opened = 0;
 
   /** A browser origin with one account: tabs share a server and a database name. */
-  function origin(server = new FakeServer(), setup?: (ctx: HostContext) => any) {
+  function origin(
+    server = new FakeServer(),
+    options: ServeOptions<null> & { sync?: SyncTuning; authRefreshTimeoutMs?: number } = {},
+  ) {
     const env = new FakeWorkerEnvironment();
     const create = (): WorkerResources => {
       opened++;
-      return { db: new PGlite(), server, setup };
+      return { db: new PGlite(), server, sync: options.sync ?? FAST, authRefreshTimeoutMs: options.authRefreshTimeoutMs };
     };
     return {
       server,
       openTab(): FakeTab {
-        const tab = env.spawn({ name: 'db', config: null }, create);
+        const tab = env.spawn({ name: 'db', config: null }, create, { companion: options.companion });
         tabs.push(tab);
         return tab;
       },
@@ -308,14 +349,14 @@ describe('worker mode', () => {
     });
 
     it('reject calls that were in flight when the leader went away', async () => {
-      const { openTab } = origin(new FakeServer(), (ctx) => {
-        ctx.handle('app.hang', () => new Promise(() => {}));
-      });
+      const server = new StallingServer();
+      const { openTab } = origin(server);
       const a = openTab();
       const b = openTab();
-      await b.remote.client.list();
+      const stream = await b.remote.client.addWriteKey('app', newKey().privateKey);
 
-      const hanging = b.remote.call('app.hang');
+      server.stallWrites = true;
+      const hanging = stream.exec('CREATE TABLE t (id int)');
       const outcome = hanging.catch((e) => e);
       await new Promise((r) => setTimeout(r, 20));
       a.kill();
@@ -329,9 +370,11 @@ describe('worker mode', () => {
       /** Every leader starts with the same stream and an empty table `t`, as if reopened from disk. */
       function provisioned() {
         const key = newKey();
-        const { openTab } = origin(new FakeServer(), async (ctx) => {
-          const stream = await ctx.client.addWriteKey('app', key.privateKey);
-          await stream.local().exec('CREATE TABLE t (id int)');
+        const { openTab } = origin(new FakeServer(), {
+          companion: async ({ client }) => {
+            const stream = await client.addWriteKey('app', key.privateKey);
+            await stream.local().exec('CREATE TABLE t (id int)');
+          },
         });
         return { key, openTab };
       }
@@ -519,33 +562,269 @@ describe('worker mode', () => {
     });
   });
 
-  describe('application hooks', () => {
-    it('run app code next to the database and broadcast events to every tab', async () => {
-      const gone: string[] = [];
-      const { openTab } = origin(new FakeServer(), (ctx) => {
-        let count = 0;
-        ctx.handle('app.bump', async (clientId, by: number) => {
-          count += by;
-          ctx.emit('count', { count, by: clientId }, { sticky: true });
-          ctx.emit('tick', count);
-          return (await ctx.client.list()).length;
-        });
-        ctx.onClientGone((id) => gone.push(id));
-      });
+  /** Another device writes `count` notes to a new stream on `server`. */
+  async function seedStream(server: FakeServer, count: number) {
+    const key = newKey();
+    const other = new TributaryClient({ server, db: new PGlite() });
+    const stream = await other.addWriteKey('app', key.privateKey);
+    await stream.exec('CREATE TABLE note (id int primary key)');
+    for (let i = 0; i < count; i++) await stream.exec('INSERT INTO note VALUES ($1)', [i]);
+    return { key, stream, blobs: count + 1 };
+  }
+
+  describe('background sync', () => {
+    it('does nothing until a client asks for it', async () => {
+      const server = new CountingServer();
+      const { key } = await seedStream(server, 3);
+      const { remote } = origin(server).openTab();
+      await remote.client.addWriteKey('app', key.privateKey);
+      const before = server.polls;
+      await new Promise((r) => setTimeout(r, 40));
+      expect(server.polls).toBe(before);
+    });
+
+    it('brings every stream up to date and reports status to every tab', async () => {
+      const server = new FakeServer();
+      const one = await seedStream(server, 25);
+      const two = await seedStream(server, 4);
+      const { openTab } = origin(server);
       const a = openTab();
       const b = openTab();
+      await a.remote.client.addWriteKey('app', one.key.privateKey);
+      await a.remote.client.addWriteKey('app', two.key.privateKey);
 
+      let status: SyncState = { streams: {} };
+      const progress: SyncProgress[] = [];
+      b.remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+      b.remote.on<SyncProgress>(SYNC_PROGRESS_EVENT, (p) => progress.push(p));
+
+      await a.remote.sync.attach({ appId: 'app' });
+      await waitFor(() => !!status.streams[one.key.id]?.complete && !!status.streams[two.key.id]?.complete, 'both streams');
+
+      expect(status.streams[one.key.id]).toMatchObject({ currentIndex: one.blobs, finalIndex: one.blobs, hasError: false });
+      expect(status.streams[one.key.id].lastSyncedAt).toBeGreaterThan(0);
+      // Replayed in batches, each reported, so whoever derives data can follow along.
+      const first = progress.filter((p) => p.streamId === one.key.id);
+      expect(first.length).toBeGreaterThan(1);
+      expect(first[0]).toMatchObject({ appId: 'app', complete: false, finalIndex: one.blobs });
+      expect(first[first.length - 1]).toMatchObject({ complete: true, currentIndex: one.blobs });
+
+      // The data is in the shared database, whichever tab asks.
+      const stream = (await b.remote.client.get('app', one.key.id))!;
+      expect((await stream.query('SELECT count(*)::int AS c FROM note')).rows).toEqual([{ c: 25 }]);
+    });
+
+    it('picks up later writes and reports them', async () => {
+      const server = new FakeServer();
+      const { key, stream: writer } = await seedStream(server, 1);
+      const { remote } = origin(server).openTab();
+      await remote.client.addWriteKey('app', key.privateKey);
+      let status: SyncState = { streams: {} };
+      remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+      await remote.sync.attach({ appId: 'app' });
+      await waitFor(() => !!status.streams[key.id]?.complete, 'initial sync');
+
+      await writer.exec('INSERT INTO note VALUES (100)');
+      await waitFor(() => status.streams[key.id].currentIndex === 3, 'the new write');
+    });
+
+    it('syncs the focused stream ahead of the others', async () => {
+      const server = new FakeServer();
+      const big = await seedStream(server, 60);
+      const wanted = await seedStream(server, 60);
+      const { remote } = origin(server).openTab();
+      await remote.client.addWriteKey('app', big.key.privateKey);
+      await remote.client.addWriteKey('app', wanted.key.privateKey);
+      const order: string[] = [];
+      remote.on<SyncProgress>(SYNC_PROGRESS_EVENT, (p) => order.push(p.streamId));
+      let status: SyncState = { streams: {} };
+      remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+
+      await remote.sync.attach({ appId: 'app', focus: wanted.key.id });
+      await waitFor(() => !!status.streams[wanted.key.id]?.complete, 'focused stream');
+      expect(order.every((id) => id === wanted.key.id)).toBe(true);
+
+      // With the focus gone the rest get their turn.
+      await remote.sync.attach({ appId: 'app', focus: null });
+      await waitFor(() => !!status.streams[big.key.id]?.complete, 'the other stream');
+    });
+
+    it('stops when the last client detaches or disappears', async () => {
+      const server = new CountingServer();
+      const { key } = await seedStream(server, 2);
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      await a.remote.client.addWriteKey('app', key.privateKey);
+      const quiet = async () => {
+        await new Promise((r) => setTimeout(r, 30));
+        const before = server.polls;
+        await new Promise((r) => setTimeout(r, 40));
+        return server.polls === before;
+      };
+
+      await a.remote.sync.attach({ appId: 'app' });
+      await b.remote.sync.attach({ appId: 'app' });
+      expect(await quiet()).toBe(false);
+
+      await a.remote.sync.detach();
+      expect(await quiet()).toBe(false); // tab b still wants it
+
+      b.kill();
+      await waitFor(() => server.polls > 0, 'sync to have run');
+      expect(await quiet()).toBe(true);
+    });
+
+    it('slows down only when every attached client is hidden, and resumes at once', async () => {
+      const server = new FakeServer();
+      const { key, stream: writer } = await seedStream(server, 1);
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      await a.remote.client.addWriteKey('app', key.privateKey);
+      let status: SyncState = { streams: {} };
+      a.remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+
+      // Starting hidden still gets the first pass.
+      await a.remote.sync.attach({ appId: 'app', hidden: true });
+      await waitFor(() => status.streams[key.id]?.currentIndex === 2, 'first pass');
+      await new Promise((r) => setTimeout(r, 20));
+
+      await writer.exec('INSERT INTO note VALUES (100)');
+      await new Promise((r) => setTimeout(r, 60));
+      expect(status.streams[key.id].currentIndex).toBe(2);
+
+      // One visible tab is enough.
+      await b.remote.sync.attach({ appId: 'app', hidden: false });
+      await waitFor(() => status.streams[key.id].currentIndex === 3, 'sync after a tab became visible');
+    });
+
+    it('runs a pass on demand', async () => {
+      const server = new FakeServer();
+      const { key, stream: writer } = await seedStream(server, 1);
+      const { remote } = origin(server, { sync: { ...FAST, idleDelay: 3_600_000 } }).openTab();
+      await remote.client.addWriteKey('app', key.privateKey);
+      let status: SyncState = { streams: {} };
+      remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+      await remote.sync.attach({ appId: 'app' });
+      await waitFor(() => !!status.streams[key.id]?.complete, 'initial sync');
+
+      await writer.exec('INSERT INTO note VALUES (100)');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(status.streams[key.id].currentIndex).toBe(2);
+      await remote.sync.wake();
+      await waitFor(() => status.streams[key.id].currentIndex === 3, 'woken sync');
+    });
+
+    it('keeps going on the new leader without the tab asking again', async () => {
+      const server = new CountingServer();
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      await b.remote.sync.attach({ appId: 'app' });
+      a.kill();
+      await waitFor(() => !!b.remote.leader?.self, 'tab b to become leader');
+
+      // The new leader has a fresh database; give it a stream and watch it sync.
+      const { key } = await seedStream(server, 2);
+      await b.remote.client.addWriteKey('app', key.privateKey);
+      let status: SyncState = { streams: {} };
+      b.remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+      await waitFor(() => !!status.streams[key.id]?.complete, 'sync on the new leader');
+    });
+
+    it('flags a stream that cannot sync, keeps trying, and clears the flag on recovery', async () => {
+      const server = new CountingServer();
+      const { key } = await seedStream(server, 2);
+      const { remote } = origin(server).openTab();
+      await remote.client.addWriteKey('app', key.privateKey);
+      let status: SyncState = { streams: {} };
+      remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+
+      server.down = true;
+      await remote.sync.attach({ appId: 'app' });
+      await waitFor(() => !!status.streams[key.id]?.hasError, 'error flag');
+      expect(status.streams[key.id].currentIndex).toBe(0);
+
+      server.down = false;
+      await waitFor(() => !!status.streams[key.id]?.complete, 'recovery');
+      expect(status.streams[key.id]).toMatchObject({ hasError: false, currentIndex: 3 });
+    });
+
+    it('rejects an attach without an app id', async () => {
+      const { remote } = origin().openTab();
+      await expect(remote.call('sync.attach', {})).rejects.toThrow('appId');
+    });
+  });
+
+  describe('auth tokens', () => {
+    it('reach the server in the worker', async () => {
+      const server = new TokenServer();
+      const { remote } = origin(server).openTab();
+      await remote.setAuthToken('t1');
+      await remote.setAuthToken(undefined);
+      expect(server.tokens).toEqual(['t1', undefined]);
+    });
+
+    it('are asked for when the server rejects one, and any tab may answer', async () => {
+      const server = new TokenServer();
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      await b.remote.client.list();
+      let asked = 0;
+      b.remote.on(AUTH_REFRESH_EVENT, () => {
+        asked++;
+        void b.remote.setAuthToken('fresh');
+      });
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(await server.refresher!()).toBe('fresh');
+      expect(asked).toBe(1);
+      expect(server.tokens).toEqual(['fresh']);
+      expect(await a.remote.client.list()).toEqual([]);
+    });
+
+    it('give up when no tab answers in time', async () => {
+      const server = new TokenServer();
+      const { remote } = origin(server, { authRefreshTimeoutMs: 20 }).openTab();
+      await remote.client.list();
+      expect(await server.refresher!()).toBeUndefined();
+    });
+
+    it('are handed to a new leader automatically', async () => {
+      const server = new TokenServer();
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      await b.remote.setAuthToken('mine');
+      a.kill();
+      await waitFor(() => server.tokens.length === 2, 'token re-sent');
+      expect(server.tokens).toEqual(['mine', 'mine']);
+    });
+
+    it('are refused by a server that has no notion of them', async () => {
+      const { remote } = origin().openTab();
+      await expect(remote.setAuthToken('x')).rejects.toThrow('does not take a write token');
+    });
+  });
+
+  describe('events', () => {
+    it('let clients publish to every tab, and remember sticky ones for late arrivals', async () => {
+      const { openTab } = origin();
+      const a = openTab();
+      const b = openTab();
       const seenA: any[] = [];
       const seenB: any[] = [];
       a.remote.on('count', (p) => seenA.push(p));
       b.remote.on('count', (p) => seenB.push(p));
 
-      expect(await a.remote.call('app.bump', 2)).toBe(0);
-      expect(await b.remote.call('app.bump', 3)).toBe(0);
+      await a.remote.publish('count', 2, { sticky: true });
+      await b.remote.publish('count', 5, { sticky: true });
+      await b.remote.publish('tick', 'now');
       await waitFor(() => seenA.length === 2 && seenB.length === 2, 'events');
-      expect(seenA).toEqual(seenB);
-      expect(seenA.map((p) => p.count)).toEqual([2, 5]);
-      expect(seenA[0].by).not.toBe(seenA[1].by);
+      expect(seenA).toEqual([2, 5]);
+      expect(seenB).toEqual([2, 5]);
 
       // A tab that connects later is brought up to date with sticky events
       // only; transient ones are not replayed.
@@ -555,28 +834,121 @@ describe('worker mode', () => {
       c.remote.on('tick', (p) => ticksC.push(p));
       c.remote.on('count', (p) => seenC.push(p));
       await waitFor(() => seenC.length === 1, 'sticky replay');
-      expect(seenC[0].count).toBe(5);
+      expect(seenC).toEqual([5]);
       expect(ticksC).toEqual([]);
       // Subscribing after the fact delivers the remembered value immediately.
       const late: any[] = [];
       c.remote.on('count', (p) => late.push(p));
       expect(late).toEqual(seenC);
-
-      b.kill();
-      await waitFor(() => gone.length === 1, 'client-gone notification');
-      expect(gone[0]).toBe(seenA[1].by);
     });
 
-    it('reports unknown methods and failed database start-up as errors', async () => {
+    it('keep the host\'s own event names for the host', async () => {
       const { remote } = origin().openTab();
-      await expect(remote.call('app.missing')).rejects.toThrow('unknown method');
+      for (const name of [SYNC_STATUS_EVENT, SYNC_PROGRESS_EVENT, AUTH_REFRESH_EVENT, 'events.snapshot', '']) {
+        await expect(remote.publish(name, {})).rejects.toThrow('not an event name');
+      }
+    });
+  });
 
+  describe('the host', () => {
+    it('serves a fixed protocol: there is no way to add a method', async () => {
+      const { remote } = origin().openTab();
+      await expect(remote.call('app.anything')).rejects.toThrow('unknown method');
+    });
+
+    it('reports a database that fails to open as an error on every call', async () => {
       const env = new FakeWorkerEnvironment();
       const broken = env.spawn({ name: 'db', config: null }, () => {
         throw new Error('wrong storage key');
       });
       tabs.push(broken);
       await expect(broken.remote.client.list()).rejects.toThrow('wrong storage key');
+    });
+  });
+
+  describe('a companion', () => {
+    it('runs once, beside the leader, with the same connection a tab has', async () => {
+      const server = new FakeServer();
+      const { key } = await seedStream(server, 12);
+      let starts = 0;
+      const derived: number[] = [];
+      const { openTab } = origin(server, {
+        companion: async (connection: TributaryConnection, init) => {
+          starts++;
+          expect(init.name).toBe('db');
+          expect(Object.keys(connection).sort()).toEqual(['client', 'on', 'publish', 'setAuthToken', 'sync']);
+          // Derive something from the data as it arrives, and tell the tabs.
+          connection.on<SyncProgress>(SYNC_PROGRESS_EVENT, async (p) => {
+            const stream = (await connection.client.get(p.appId, p.streamId))!;
+            const { rows } = await stream.query('SELECT count(*)::int AS c FROM note').catch(() => ({ rows: [{ c: 0 }] }));
+            derived.push((rows[0] as { c: number }).c);
+            await connection.publish('app.noteCount', (rows[0] as { c: number }).c, { sticky: true });
+          });
+        },
+      });
+      const a = openTab();
+      const b = openTab();
+      let count = -1;
+      b.remote.on<number>('app.noteCount', (c) => (count = c));
+
+      await a.remote.client.addWriteKey('app', key.privateKey);
+      await a.remote.sync.attach({ appId: 'app' });
+      await waitFor(() => count === 12, 'the derived count to reach a follower tab');
+      expect(starts).toBe(1);
+      expect(opened).toBe(1);
+    });
+
+    it('sees sticky events that were published before it subscribed', async () => {
+      let seen: unknown = null;
+      let subscribe!: () => void;
+      const { remote } = origin(new FakeServer(), {
+        companion: (connection) => {
+          subscribe = () => connection.on('greeting', (p) => (seen = p));
+        },
+      }).openTab();
+      await remote.publish('greeting', 'hello', { sticky: true });
+      subscribe();
+      expect(seen).toBe('hello');
+    });
+
+    it('moves with the leader, and is torn down when its leader closes', async () => {
+      const log: string[] = [];
+      let n = 0;
+      const { openTab } = origin(new FakeServer(), {
+        companion: () => {
+          const id = ++n;
+          log.push(`start ${id}`);
+          return () => {
+            log.push(`stop ${id}`);
+          };
+        },
+      });
+      const a = openTab();
+      const b = openTab();
+      await b.remote.client.list();
+      expect(log).toEqual(['start 1']);
+
+      await a.remote.close();
+      await waitFor(() => !!b.remote.leader?.self, 'tab b to become leader');
+      await b.remote.client.list();
+      expect(log).toEqual(['start 1', 'stop 1', 'start 2']);
+    });
+
+    it('cannot take storage down with it', async () => {
+      const errors: unknown[][] = [];
+      const original = console.error;
+      console.error = (...args: unknown[]) => errors.push(args);
+      try {
+        const { remote } = origin(new FakeServer(), {
+          companion: () => {
+            throw new Error('app bug');
+          },
+        }).openTab();
+        expect(await remote.client.list()).toEqual([]);
+      } finally {
+        console.error = original;
+      }
+      expect(String(errors[0]?.[1])).toContain('app bug');
     });
   });
 });

@@ -1,6 +1,12 @@
 /**
  * Wire protocol for running Tributary in a Web Worker.
  *
+ * The protocol is fixed and application-agnostic: a host only ever executes
+ * the Tributary API (client, stream, local, blob, transactions), background
+ * sync, auth-token updates and a small event bus. Applications never put code
+ * into the host, so the same protocol can be served by something that cannot
+ * run their code at all, such as a native app on the far side of a bridge.
+ *
  * Topology: every tab starts one dedicated worker (a "node"). Nodes elect a
  * single leader with a Web Lock; only the leader opens the database and runs
  * the TributaryClient. A tab always talks to its own node over `postMessage`;
@@ -62,6 +68,50 @@ export interface WireSyncStatus {
   finalIndex: number;
   complete: boolean;
   error?: WireError;
+}
+
+/** What one client (a tab, usually) tells the host about how it wants background sync to run. */
+export interface SyncAttachState {
+  /** Application id the client's streams were opened with (see TributaryClient.get). */
+  appId: string;
+  /** The client is not visible to the user. Sync slows down only when every attached client is hidden. */
+  hidden?: boolean;
+  /** Stream to sync ahead of all others, or null to take every stream in turn. */
+  focus?: string | null;
+}
+
+/** Background sync position of one stream. */
+export interface StreamSyncState {
+  currentIndex: number;
+  finalIndex: number;
+  /** The stream has replayed everything the server had when it was last asked. */
+  complete: boolean;
+  hasError: boolean;
+  /** Epoch milliseconds of the last pass that found the stream complete. */
+  lastSyncedAt: number | null;
+}
+
+/** Payload of the sticky `sync.status` event. */
+export interface SyncState {
+  streams: Record<string, StreamSyncState>;
+}
+
+/** Payload of the `sync.progress` event: a stream was seen for the first time or moved. */
+export interface SyncProgress extends StreamSyncState {
+  appId: string;
+  streamId: string;
+}
+
+/** Sticky event: the latest SyncState. */
+export const SYNC_STATUS_EVENT = 'sync.status';
+/** Event: a SyncProgress for the stream that just advanced. */
+export const SYNC_PROGRESS_EVENT = 'sync.progress';
+/** Event: the server rejected the write token; a client should answer with a fresh one. */
+export const AUTH_REFRESH_EVENT = 'auth.refreshNeeded';
+
+/** Event names only the host itself may emit. */
+export function isReservedEvent(name: string): boolean {
+  return name.startsWith('sync.') || name.startsWith('auth.') || name.startsWith('events.');
 }
 
 /** What a tab needs to know to build a stream proxy. */
