@@ -2,43 +2,46 @@
  * TributaryHost — the leader-side half of worker mode.
  *
  * Owns the real PGlite database and TributaryClient and executes every API
- * call a tab makes. Because the client, its streams, their crypto and their
- * sync all live here, a tab's main thread never runs a query, never decrypts a
- * blob and never replays a sync batch.
+ * call a client makes. Because the client, its streams, their crypto and
+ * their sync all live here, a tab's main thread never runs a query, never
+ * decrypts a blob and never replays a sync batch.
+ *
+ * The host is application-agnostic. It serves a fixed set of methods and runs
+ * no application code; applications reach it only through a
+ * TributaryConnection.
  */
 import type { PGliteInterface } from '@electric-sql/pglite';
 import type { Server } from '../server.js';
 import { TributaryClient } from '../tributaryClient.js';
 import { TributaryLocal } from '../tributaryLocal.js';
 import type { TributaryStream, SyncStatus } from '../tributaryStream.js';
-import { LeaderChangedError, toWireError, type StreamDescriptor, type WireSyncStatus } from './protocol.js';
-
-/** Handed to the application's `setup` hook so it can run its own code next to the database. */
-export interface HostContext {
-  client: TributaryClient;
-  db: PGliteInterface;
-  server: Server;
-  /** Register an application RPC. `clientId` identifies the calling tab. */
-  handle(method: string, fn: (clientId: string, ...args: any[]) => unknown): void;
-  /**
-   * Send an event to every tab. Sticky events are remembered (latest payload
-   * per name) and replayed to tabs that connect later.
-   */
-  emit(name: string, payload: unknown, options?: { sticky?: boolean }): void;
-  /** Called when a tab disappears (closed, crashed, navigated away). */
-  onClientGone(fn: (clientId: string) => void): void;
-}
+import type { TributaryConnection } from './connection.js';
+import {
+  AUTH_REFRESH_EVENT, LeaderChangedError, isReservedEvent, toWireError,
+  type StreamDescriptor, type SyncAttachState, type WireSyncStatus,
+} from './protocol.js';
+import { SyncScheduler, type SyncTuning } from './sync.js';
 
 export interface HostOptions {
   db: PGliteInterface;
   server: Server;
   /** Delivers an event to all tabs. */
   emit: (name: string, payload: unknown, sticky: boolean, seq: number) => void;
-  /**
-   * Application hook, run once when this host starts (i.e. when this worker
-   * becomes leader). May return a teardown function.
-   */
-  setup?: (ctx: HostContext) => Promise<void | (() => void | Promise<void>)> | void | (() => void | Promise<void>);
+  /** Pacing of background sync. */
+  sync?: SyncTuning;
+  /** How long to wait for a client to answer `auth.refreshNeeded`. Default 15 000 ms. */
+  authRefreshTimeoutMs?: number;
+}
+
+/** The auth surface of a server that supports per-user write tokens (TributaryServer does). */
+interface TokenServer {
+  setWriteAuthToken(token: string | undefined): void;
+  setAuthTokenRefresher?(refresher: () => Promise<string | undefined>): void;
+}
+
+function tokenServer(server: Server): TokenServer | null {
+  const candidate = server as unknown as Partial<TokenServer>;
+  return typeof candidate.setWriteAuthToken === 'function' ? (candidate as TokenServer) : null;
 }
 
 type Reply = (value: unknown, error?: unknown) => void;
@@ -91,7 +94,12 @@ export class TributaryHost {
   private sticky = new Map<string, { payload: unknown; seq: number }>();
   /** Orders events so a tab can discard a snapshot entry older than what it already saw. */
   private eventSeq = 0;
-  private goneListeners: Array<(clientId: string) => void> = [];
+  /** Subscribers that live in this thread (see connect()). */
+  private localListeners = new Map<string, Set<(payload: any) => void>>();
+  private scheduler: SyncScheduler;
+  private tokenWaiters: Array<(token: string | undefined) => void> = [];
+  private closeListeners: Array<() => void | Promise<void>> = [];
+  private nextLocalClient = 1;
   private txs = new Map<string, { owner: string; queue: OpQueue }>();
   private nextTx = 1;
   /**
@@ -99,7 +107,6 @@ export class TributaryHost {
    * leader can never address a transaction opened on this one.
    */
   private hostId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-  private teardown: (() => void | Promise<void>) | null = null;
   private closed = false;
 
   private constructor(options: HostOptions) {
@@ -107,64 +114,107 @@ export class TributaryHost {
     this.server = options.server;
     this.emitToTabs = options.emit;
     this.client = new TributaryClient({ server: options.server, db: options.db });
+    this.scheduler = new SyncScheduler({
+      ...options.sync,
+      client: this.client,
+      emit: (name, payload, o) => this.emit(name, payload, o),
+    });
+    // Tokens are minted wherever the user is signed in, which is never here.
+    // On a rejected token ask the clients for a new one and wait for it.
+    const timeout = options.authRefreshTimeoutMs ?? 15_000;
+    tokenServer(options.server)?.setAuthTokenRefresher?.(() => new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(() => {
+        this.tokenWaiters = this.tokenWaiters.filter((w) => w !== waiter);
+        resolve(undefined);
+      }, timeout);
+      const waiter = (token: string | undefined) => {
+        clearTimeout(timer);
+        resolve(token);
+      };
+      this.tokenWaiters.push(waiter);
+      this.emit(AUTH_REFRESH_EVENT, null);
+    }));
     this.registerCore();
   }
 
   static async create(options: HostOptions): Promise<TributaryHost> {
-    const host = new TributaryHost(options);
-    if (options.setup) {
-      const teardown = await options.setup(host.context());
-      if (typeof teardown === 'function') host.teardown = teardown;
-    }
-    return host;
+    return new TributaryHost(options);
   }
 
-  private context(): HostContext {
-    return {
-      client: this.client,
-      db: this.db,
-      server: this.server,
-      handle: (method, fn) => {
-        if (this.methods.has(method)) throw new Error(`TributaryHost: method "${method}" is already registered`);
-        this.methods.set(method, fn);
-      },
-      emit: (name, payload, options) => this.emit(name, payload, options),
-      onClientGone: (fn) => this.goneListeners.push(fn),
-    };
-  }
-
-  emit(name: string, payload: unknown, options?: { sticky?: boolean }): void {
+  private emit(name: string, payload: unknown, options?: { sticky?: boolean }): void {
+    if (this.closed) return;
     const seq = ++this.eventSeq;
     if (options?.sticky) this.sticky.set(name, { payload, seq });
     this.emitToTabs(name, payload, !!options?.sticky, seq);
+    for (const fn of this.localListeners.get(name) ?? []) {
+      try {
+        fn(payload);
+      } catch {
+        // A misbehaving listener must not affect the host or other clients.
+      }
+    }
   }
 
-  /** Execute one API call on behalf of a tab. */
+  /** Execute one API call on behalf of a client. */
   async handle(clientId: string, method: string, args: unknown[]): Promise<unknown> {
     const fn = this.methods.get(method);
     if (!fn) throw new Error(`TributaryHost: unknown method "${method}"`);
     return await fn(clientId, ...args);
   }
 
-  /** A tab went away: roll back anything it left open and tell the app. */
+  /**
+   * A connection for code running in the host's own thread. It is the same
+   * interface a tab gets, minus the message hop.
+   */
+  connect(): TributaryConnection {
+    const clientId = `local-${this.hostId}-${this.nextLocalClient++}`;
+    const call = (method: string, ...args: unknown[]) => this.handle(clientId, method, args) as Promise<any>;
+    return {
+      client: this.client,
+      sync: {
+        attach: (state) => call('sync.attach', state),
+        detach: () => call('sync.detach'),
+        wake: () => call('sync.wake'),
+      },
+      setAuthToken: (token) => call('auth.setToken', token),
+      publish: (name, payload, options) => call('events.publish', name, payload, !!options?.sticky),
+      on: (name, listener) => {
+        let set = this.localListeners.get(name);
+        if (!set) this.localListeners.set(name, (set = new Set()));
+        set.add(listener);
+        const remembered = this.sticky.get(name);
+        if (remembered) listener(remembered.payload as any);
+        return () => set!.delete(listener);
+      },
+    };
+  }
+
+  /** Run `fn` when the host shuts down, before the database is closed. */
+  onClose(fn: () => void | Promise<void>): void {
+    this.closeListeners.push(fn);
+  }
+
+  /** A client went away: roll back anything it left open and stop syncing on its behalf. */
   dropClient(clientId: string): void {
     for (const tx of this.txs.values()) {
       if (tx.owner === clientId) tx.queue.push({ kind: 'end', how: 'rollback', reply: () => {} });
     }
-    for (const fn of this.goneListeners) {
-      try {
-        fn(clientId);
-      } catch {
-        // A misbehaving listener must not affect other tabs.
-      }
-    }
+    this.scheduler.detach(clientId);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.scheduler.close();
+    for (const fn of this.closeListeners) {
+      try {
+        await fn();
+      } catch {
+        // Shutting down regardless.
+      }
+    }
     this.closed = true;
+    for (const waiter of this.tokenWaiters) waiter(undefined);
     for (const tx of this.txs.values()) tx.queue.push({ kind: 'end', how: 'rollback', reply: () => {} });
-    if (this.teardown) await this.teardown();
     await this.db.close();
   }
 
@@ -197,6 +247,28 @@ export class TributaryHost {
       });
 
     on('events.snapshot', () => Object.fromEntries(this.sticky));
+    on('events.publish', (_c, name: string, payload: unknown, sticky?: boolean) => {
+      if (typeof name !== 'string' || name === '' || isReservedEvent(name)) {
+        throw new Error(`TributaryHost: "${name}" is not an event name a client may publish`);
+      }
+      this.emit(name, payload, { sticky: !!sticky });
+    });
+
+    on('sync.attach', (clientId, state: SyncAttachState) => {
+      if (!state || typeof state.appId !== 'string') throw new Error('TributaryHost: sync.attach needs an appId');
+      this.scheduler.attach(clientId, state);
+    });
+    on('sync.detach', (clientId) => this.scheduler.detach(clientId));
+    on('sync.wake', () => this.scheduler.wake());
+
+    on('auth.setToken', (_c, token: string | undefined) => {
+      const server = tokenServer(this.server);
+      if (!server) throw new Error('TributaryHost: this server does not take a write token');
+      server.setWriteAuthToken(token ?? undefined);
+      const waiters = this.tokenWaiters;
+      this.tokenWaiters = [];
+      for (const waiter of waiters) waiter(token ?? undefined);
+    });
 
     on('client.addWriteKey', async (_c, appId: string, key: string | Uint8Array) =>
       this.describe(appId, await this.client.addWriteKey(appId, key)));

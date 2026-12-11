@@ -206,11 +206,6 @@ import { EncryptedIdbFs, TributaryServer, serveTributaryWorker } from 'tributary
 serveTributaryWorker<{ key: Uint8Array; apiUrl: string }>(({ name, config }) => ({
   db: new PGlite({ fs: new EncryptedIdbFs(name, config.key) as any, relaxedDurability: true }),
   server: new TributaryServer(config.apiUrl),
-  // Optional: run application code next to the database.
-  setup(ctx) {
-    ctx.handle('app.reindex', async (_tabId, streamId: string) => { /* … */ })
-    ctx.emit('app.ready', true, { sticky: true })
-  },
 }))
 
 // main thread
@@ -220,10 +215,64 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'modu
 const remote = connectTributaryWorker(worker, { name: 'my-db', config: { key, apiUrl } })
 
 const stream = await remote.client.addWriteKey('app', privateKey)
-await stream.sync(100)                       // fetch, decrypt and replay happen in the worker
-remote.on('app.ready', () => { /* … */ })    // events emitted by setup()
-await remote.call('app.reindex', stream.getId())
+await stream.query('SELECT 1')               // runs in the worker
 ```
+
+### The host is application-agnostic
+
+The worker serves a fixed protocol — the Tributary API, background sync, auth
+tokens and a small event bus — and runs no application code. Everything an
+application can do with it is on `TributaryConnection`, which is what
+`connectTributaryWorker` returns:
+
+```ts
+// Background sync: fetch, decrypt and replay happen in the worker.
+await remote.sync.attach({ appId: 'app', hidden: document.hidden, focus: currentStreamId })
+remote.on('sync.status', ({ streams }) => { /* { [streamId]: { currentIndex, finalIndex, complete, hasError, lastSyncedAt } } */ })
+remote.on('sync.progress', ({ streamId }) => { /* this stream just advanced */ })
+await remote.sync.wake()                     // sync now
+
+// Auth: tokens are minted where the user is signed in and pushed to the worker.
+await remote.setAuthToken(session.access_token)
+remote.on('auth.refreshNeeded', async () => remote.setAuthToken(await refreshToken()))
+
+// Events between the clients of one database.
+await remote.publish('app.ready', true, { sticky: true })
+```
+
+Sync runs while at least one client is attached, takes every tracked stream in
+turn (or only the `focus` stream), and slows down when every attached client
+is `hidden`. Call `attach` again whenever a tab's visibility or focus changes.
+
+Keeping application code out of the host means the same protocol can be served
+by something that cannot load that code — for example a native app shared by
+several web apps. The cost is that anything *derived* from synced data
+(indexes, caches) is the application's job and happens on its side of the
+connection.
+
+### Companions
+
+Work that must happen once for all tabs and off the UI thread can run in a
+**companion**: application code started beside the host in whichever worker is
+leader. A companion receives a `TributaryConnection` — the same thing a tab
+has, minus the message hop — and nothing else, so it would work unchanged
+against a host it does not share a thread with.
+
+```ts
+serveTributaryWorker(create, {
+  companion(connection) {
+    return connection.on('sync.progress', async ({ appId, streamId }) => {
+      const stream = await connection.client.get(appId, streamId)
+      await reindex(stream!.local())
+      await connection.publish('app.indexed', streamId)
+    })
+  },
+})
+```
+
+`sync.progress` fires the first time a host sees each stream as well as when
+it advances, so a companion catches up on anything that was synced while it
+was not running. Derived work should therefore be incremental.
 
 ### Multiple tabs
 
@@ -241,10 +290,11 @@ set of stream state.
   - a transaction that had not yet sent its commit is started again and its
     callback re-run, so **transaction callbacks must be safe to run twice**;
   - writes (`exec`, a write through `query`, a transaction whose commit was in
-    flight) and application methods reject with `LeaderChangedError`, because
-    the old leader may or may not have applied them.
+    flight) reject with `LeaderChangedError`, because the old leader may or
+    may not have applied them.
 
-  Use `remote.onLeaderChange()` to re-send per-tab state (e.g. an auth token).
+  The tab's sync attachment and auth token are handed to the new leader
+  automatically; sticky events published by clients are not carried over.
 - Transactions are serialised across tabs. If a tab closes with a transaction
   open, the leader rolls it back.
 - `config` must be available in every tab, since any tab's worker may become
