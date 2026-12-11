@@ -1,0 +1,21 @@
+{
+  "name": "scribe-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "End-to-end tests: scribe-react in headless Chromium against a local Supabase stack",
+  "scripts": {
+    "test": "playwright test",
+    "stack:up": "node scripts/stack.mjs up",
+    "stack:down": "node scripts/stack.mjs down",
+    "stack:status": "node scripts/stack.mjs status",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^25.3.3",
+    "deno": "2.9.6",
+    "supabase": "3.5.0",
+    "typescript": "^5.9.0"
+  }
+}
