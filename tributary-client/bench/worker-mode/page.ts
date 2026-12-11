@@ -133,19 +133,22 @@ async function runTributary() {
   })
   results.startup = { ms: start.ms, sinceNavMs: Math.round(performance.now()), blockedMs: start.blockedMs, longestMs: start.longestMs }
 
+  // Seed data lives in a stream's local schema: the public API has no raw SQL.
+  const seedPair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(4))
   if (phase === 'warm') {
-    const first = await timed(() => remote.call('bench.exec', `SELECT count(*)::int AS c, sum(length(body))::int AS bytes FROM seed.note`, []))
+    const seed = (await remote.client.get('seed', base64url.encode(Buffer.from(seedPair.publicKey))))!.local()
+    const first = await timed(() => seed.query(`SELECT count(*)::int AS c, sum(length(body))::int AS bytes FROM ${seed.getFullTable('note')}`))
     results.warmFirstRead = { ms: first.ms, rows: first.value.rows[0] }
     await remote.close()
     return results
   }
   if (phase === 'seed') {
-    await remote.call('bench.exec', `CREATE SCHEMA seed; CREATE TABLE seed.note (id int primary key, title text, body text)`)
+    const seed = (await remote.client.addWriteKey('seed', base64url.encode(Buffer.from(seedPair.secretKey)))).local()
+    await seed.exec(`CREATE TABLE ${seed.getFullTable('note')} (id int primary key, title text, body text)`)
     const rows = 2000 * N
     for (let off = 0; off < rows; off += 500) {
-      await remote.call(
-        'bench.exec',
-        `INSERT INTO seed.note SELECT g, 'Note ' || g, repeat(md5(g::text), 64) FROM generate_series($1::int, $2::int) g`,
+      await seed.query(
+        `INSERT INTO ${seed.getFullTable('note')} SELECT g, 'Note ' || g, repeat(md5(g::text), 64) FROM generate_series($1::int, $2::int) g`,
         [off, off + 499],
       )
     }
@@ -171,7 +174,11 @@ async function runTributary() {
   results.hugeRead = await series(5, () => stream.local().query(`SELECT g AS id, repeat(md5(g::text), 64) AS body FROM generate_series(1, 2500) g`))
 
   // A second device replays every blob — entirely inside the worker.
-  const sync = await timed(() => remote.call('bench.syncReplay', privateKey))
+  const sync = await timed(async () => {
+    const done = new Promise<{ ms: number; rows: number }>((resolve) => remote.on('bench.syncReplayDone', resolve))
+    await remote.publish('bench.syncReplay', { privateKey })
+    return done
+  })
   results.syncReplay = { blobs: WRITES + 1, ms: sync.ms, workerMs: Math.round(sync.value.ms), blockedMs: sync.blockedMs, longestMs: sync.longestMs, rows: sync.value.rows }
 
   await remote.close()
