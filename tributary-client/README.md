@@ -190,3 +190,132 @@ In normal operation, the client will be passed a `TributaryServer(url)` which wi
 However, in testing this enables us to pass in a `FakeServer` which stores all stream entries in memory. Crucially, this `FakeServer` MUST IMPLEMENT THE SAME HASH AND SIGNATURE VALIDATIONS THAT `tributary-server` DOES.
 
 This will ensure smooth operation when we switch from testing to normal usage.
+
+## Worker Mode
+
+In a browser, the whole client — PGlite, stream crypto, and sync — can run in a
+Web Worker so the UI thread never executes a query or replays a sync batch. The
+tab gets a proxy with the same API (`TributaryClientApi`, `TributaryStreamApi`,
+`TributaryLocalApi`), so application code is the same in both modes.
+
+```ts
+// worker.ts
+import { PGlite } from '@electric-sql/pglite'
+import { EncryptedIdbFs, TributaryServer, serveTributaryWorker } from 'tributary-client'
+
+serveTributaryWorker<{ key: Uint8Array; apiUrl: string }>(({ name, config }) => ({
+  db: new PGlite({ fs: new EncryptedIdbFs(name, config.key) as any, relaxedDurability: true }),
+  server: new TributaryServer(config.apiUrl),
+}))
+
+// main thread
+import { connectTributaryWorker } from 'tributary-client'
+
+const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+const remote = connectTributaryWorker(worker, { name: 'my-db', config: { key, apiUrl } })
+
+const stream = await remote.client.addWriteKey('app', privateKey)
+await stream.query('SELECT 1')               // runs in the worker
+```
+
+### The host is application-agnostic
+
+The worker serves a fixed protocol — the Tributary API, background sync, auth
+tokens and a small event bus — and runs no application code. Everything an
+application can do with it is on `TributaryConnection`, which is what
+`connectTributaryWorker` returns:
+
+```ts
+// Background sync: fetch, decrypt and replay happen in the worker.
+await remote.sync.attach({ appId: 'app', hidden: document.hidden, focus: currentStreamId })
+remote.on('sync.status', ({ streams }) => { /* { [streamId]: { currentIndex, finalIndex, complete, hasError, lastSyncedAt } } */ })
+remote.on('sync.progress', ({ streamId }) => { /* this stream just advanced */ })
+await remote.sync.wake()                     // sync now
+
+// Auth: tokens are minted where the user is signed in and pushed to the worker.
+await remote.setAuthToken(session.access_token)
+remote.on('auth.refreshNeeded', async () => remote.setAuthToken(await refreshToken()))
+
+// Events between the clients of one database.
+await remote.publish('app.ready', true, { sticky: true })
+```
+
+Sync runs while at least one client is attached, takes every tracked stream in
+turn (or only the `focus` stream), and slows down when every attached client
+is `hidden`. Call `attach` again whenever a tab's visibility or focus changes.
+
+Keeping application code out of the host means the same protocol can be served
+by something that cannot load that code — for example a native app shared by
+several web apps. The cost is that anything *derived* from synced data
+(indexes, caches) is the application's job and happens on its side of the
+connection.
+
+### Companions
+
+Work that must happen once for all tabs and off the UI thread can run in a
+**companion**: application code started beside the host in whichever worker is
+leader. A companion receives a `TributaryConnection` — the same thing a tab
+has, minus the message hop — and nothing else, so it would work unchanged
+against a host it does not share a thread with.
+
+```ts
+serveTributaryWorker(create, {
+  companion(connection) {
+    return connection.on('sync.progress', async ({ appId, streamId }) => {
+      const stream = await connection.client.get(appId, streamId)
+      await reindex(stream!.local())
+      await connection.publish('app.indexed', streamId)
+    })
+  },
+})
+```
+
+`sync.progress` fires the first time a host sees each stream as well as when
+it advances, so a companion catches up on anything that was synced while it
+was not running. Derived work should therefore be incremental.
+
+### Multiple tabs
+
+Every tab starts its own worker, and the workers for a given `name` elect one
+**leader** using a Web Lock. Only the leader runs the callback passed to
+`serveTributaryWorker` and opens the database; the other tabs' workers relay to
+it over a `BroadcastChannel`. All tabs therefore share one database and one
+set of stream state.
+
+- When the leader's tab closes, another tab's worker acquires the lock, opens
+  the database from IndexedDB and takes over. Calls made during the hand-over
+  wait for the new leader. For calls that were already in flight:
+  - reads and other idempotent calls (`query` with a SELECT, `list`, `get`,
+    `sync`, blob downloads…) are re-sent automatically;
+  - a transaction that had not yet sent its commit is started again and its
+    callback re-run, so **transaction callbacks must be safe to run twice**;
+  - writes (`exec`, a write through `query`, a transaction whose commit was in
+    flight) reject with `LeaderChangedError`, because the old leader may or
+    may not have applied them.
+
+  The tab's sync attachment and auth token are handed to the new leader
+  automatically; sticky events published by clients are not carried over.
+- Transactions are serialised across tabs. If a tab closes with a transaction
+  open, the leader rolls it back.
+- `config` must be available in every tab, since any tab's worker may become
+  leader.
+
+### Why not PGliteWorker
+
+`@electric-sql/pglite/worker` forwards every wire-protocol message and every
+lock acquire/release as a separate cross-thread message — 35 messages for one
+stream read. Worker mode here sends one message per API call. See
+`bench/worker-mode` for the benchmark and a real-browser multi-tab test.
+
+### Testing
+
+`FakeWorkerEnvironment` provides in-memory stand-ins for worker ports,
+`BroadcastChannel` and Web Locks, so the full tab → worker → leader path
+(including tab crashes and leader hand-over) can be tested under Node:
+
+```ts
+const env = new FakeWorkerEnvironment()
+const tab = env.spawn({ name: 'db', config: null }, () => ({ db: new PGlite(), server: new FakeServer() }))
+await tab.remote.client.list()
+tab.kill() // simulate the tab closing
+```
