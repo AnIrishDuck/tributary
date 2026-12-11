@@ -5,7 +5,7 @@
  * are structured-cloned and delivered asynchronously, as in a browser.
  */
 import { RemoteTributary, connectTributaryWorker } from './remote.js';
-import { serveTributaryWorker, type WorkerInit, type WorkerResources } from './serve.js';
+import { serveTributaryWorker, type ServeOptions, type WorkerInit, type WorkerResources } from './serve.js';
 import type { ChannelLike, LockManagerLike, PortLike } from './protocol.js';
 
 type Listener = (ev: { data: any }) => void;
@@ -126,6 +126,7 @@ export class FakeWorkerEnvironment {
   spawn<Config>(
     init: WorkerInit<Config>,
     create: (init: WorkerInit<Config>) => Promise<WorkerResources> | WorkerResources,
+    options: ServeOptions<Config> = {},
   ): FakeTab {
     const owner = `tab-${this.nextTab++}`;
     const tabSide = new Endpoint();
@@ -134,7 +135,7 @@ export class FakeWorkerEnvironment {
     workerSide.peer = tabSide;
     const opened: Channel[] = [];
 
-    serveTributaryWorker(create, {
+    serveTributaryWorker(create, options, {
       port: workerSide,
       locks: this.lockManager(owner),
       nodeId: owner,

@@ -5,24 +5,43 @@
  *   serveTributaryWorker(async ({ name, config }) => ({
  *     db: new PGlite({ fs: new EncryptedIdbFs(name, config.key), relaxedDurability: true }),
  *     server: new TributaryServer(config.apiUrl, config.apiKey),
- *     setup(ctx) { ...start background work, register app RPCs... },
  *   }))
  */
 import type { PGliteInterface } from '@electric-sql/pglite';
 import type { Server } from '../server.js';
-import { TributaryHost, type HostOptions } from './host.js';
+import type { TributaryConnection } from './connection.js';
+import { TributaryHost } from './host.js';
 import { TributaryWorkerNode } from './node.js';
 import type { ChannelLike, LockManagerLike, PortLike, PortRequest } from './protocol.js';
+import type { SyncTuning } from './sync.js';
 
 export interface WorkerInit<Config = unknown> {
   name: string;
   config: Config;
 }
 
+/** What the leader needs to open the database. Data only: no application code goes into the host. */
 export interface WorkerResources {
   db: PGliteInterface;
   server: Server;
-  setup?: HostOptions['setup'];
+  /** Pacing of background sync. */
+  sync?: SyncTuning;
+}
+
+type Teardown = void | (() => void | Promise<void>);
+
+export interface ServeOptions<Config = unknown> {
+  /**
+   * Application code to run beside the host, in the worker that is currently
+   * leader — the place for work that must happen once for all tabs and off
+   * the UI thread, such as deriving indexes from synced data.
+   *
+   * It receives a TributaryConnection, exactly what a tab has, and nothing
+   * else: no database handle, no access to the host. That restriction is what
+   * lets the same code run on the far side of a bridge from a host that
+   * cannot load it. May return a teardown function.
+   */
+  companion?: (connection: TributaryConnection, init: WorkerInit<Config>) => Teardown | Promise<Teardown>;
 }
 
 /** The pieces of the worker global scope this module uses; injectable for tests. */
@@ -54,6 +73,7 @@ function globalEnvironment(): WorkerEnvironment {
  */
 export function serveTributaryWorker<Config = unknown>(
   create: (init: WorkerInit<Config>) => Promise<WorkerResources> | WorkerResources,
+  options: ServeOptions<Config> = {},
   environment: WorkerEnvironment = globalEnvironment(),
 ): void {
   let started = false;
@@ -70,7 +90,18 @@ export function serveTributaryWorker<Config = unknown>(
       createChannel: environment.createChannel,
       createHost: async (emit) => {
         const resources = await create(init);
-        return TributaryHost.create({ ...resources, emit });
+        const host = await TributaryHost.create({ ...resources, emit });
+        if (options.companion) {
+          // The companion is a client like any other: if it fails, storage
+          // keeps serving the tabs.
+          try {
+            const teardown = await options.companion(host.connect(), init);
+            if (typeof teardown === 'function') host.onClose(teardown);
+          } catch (e) {
+            console.error('Tributary worker companion failed to start:', e);
+          }
+        }
+        return host;
       },
     });
     void node.start();
