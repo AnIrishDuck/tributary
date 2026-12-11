@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react'
-import type { TributaryClientApi } from 'tributary-client'
+import type { TributaryClientApi, TributaryConnection } from 'tributary-client'
 import { SyncStatus, SyncStatusState, defaultSyncStatus } from './types.js'
 import { SyncLoop } from './syncLoop.js'
+import { SCRIBE_APP_ID, SCRIBE_SYNC_STATUS_EVENT } from './workerSync.js'
 
 export interface SyncStatusContextType {
   syncStatus: Record<string, SyncStatus>
@@ -116,6 +117,96 @@ export const SyncStatusProvider: React.FC<{
     syncStream,
     syncAll,
     isSyncingAny,
+    focusedLibraryId,
+    setFocusedLibrary,
+    requestSync,
+  }
+
+  return (
+    <SyncStatusContext.Provider value={value}>
+      {children}
+    </SyncStatusContext.Provider>
+  )
+}
+
+/**
+ * SyncStatusProvider for worker mode.
+ *
+ * Background sync runs in the Tributary host and Scribe's indexing in its
+ * companion (see scribeSyncCompanion), both shared by all tabs. This provider
+ * only tells the host about this tab — whether it is visible and which
+ * library it is showing — and renders the status the companion publishes.
+ */
+export const WorkerSyncStatusProvider: React.FC<{
+  client: TributaryClientApi
+  /** The tab's connection to the worker, from connectTributaryWorker(). */
+  remote: TributaryConnection
+  children: ReactNode
+}> = ({ client, remote, children }) => {
+  const [syncStatus, setSyncStatus] = useState<Record<string, SyncStatus>>({})
+  const [globalSyncStatus, setGlobalSyncStatus] = useState<SyncStatus>({ ...defaultSyncStatus, isSyncing: true })
+  const [focusedLibraryId, setFocusedLibraryState] = useState<string | null>(null)
+  const focusedLibraryRef = useRef<string | null>(null)
+
+  const reportTabState = useCallback(() => {
+    remote.sync.attach({
+      appId: SCRIBE_APP_ID,
+      hidden: typeof document !== 'undefined' ? document.hidden : false,
+      focus: focusedLibraryRef.current,
+    }).catch((err) => {
+      console.error('[sync] failed to report tab state to worker:', err)
+    })
+  }, [remote])
+
+  useEffect(() => {
+    const offStatus = remote.on<SyncStatusState>(SCRIBE_SYNC_STATUS_EVENT, (state) => {
+      setSyncStatus(state.perStream)
+      setGlobalSyncStatus(prev => ({
+        ...state.aggregated,
+        // Preserve lastSyncedAt from previous state when not complete
+        lastSyncedAt: state.aggregated.synced ? new Date() : prev.lastSyncedAt,
+      }))
+    })
+    // The connection repeats this to a new leader by itself if the worker
+    // that owns the database changes.
+    reportTabState()
+    document.addEventListener('visibilitychange', reportTabState)
+
+    return () => {
+      offStatus()
+      document.removeEventListener('visibilitychange', reportTabState)
+      remote.sync.detach().catch(() => {})
+    }
+  }, [remote, reportTabState])
+
+  const setFocusedLibrary = useCallback((id: string | null) => {
+    setFocusedLibraryState(id)
+    if (focusedLibraryRef.current === id) return
+    focusedLibraryRef.current = id
+    reportTabState()
+  }, [reportTabState])
+
+  const syncStream = useCallback(async (streamId: string, max: number = 10) => {
+    const stream = await client.get('scribe', streamId)
+    if (stream) {
+      await stream.sync(max)
+    }
+  }, [client])
+
+  const syncAll = useCallback(async (max: number = 10) => {
+    await client.sync(max)
+  }, [client])
+
+  const requestSync = useCallback(() => {
+    remote.sync.wake().catch(() => {})
+  }, [remote])
+
+  const value: SyncStatusContextType = {
+    syncStatus,
+    globalSyncStatus,
+    syncStream,
+    syncAll,
+    isSyncingAny: Object.values(syncStatus).some(status => status.isSyncing),
     focusedLibraryId,
     setFocusedLibrary,
     requestSync,
