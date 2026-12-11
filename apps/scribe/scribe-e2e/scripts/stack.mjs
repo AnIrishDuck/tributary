@@ -43,6 +43,11 @@ const API_URL = 'http://127.0.0.1:55321'
 const FUNCTIONS = ['stream', 'blob']
 const EXCLUDED_SERVICES = ['studio', 'imgproxy', 'logflare', 'vector', 'realtime', 'supavisor', 'postgres-meta']
 
+// Must match project_id and [api] port in stack/config.jsonc.
+const PROJECT_ID = 'tributary-e2e'
+const API_PORT = 55321
+const GATEWAY_FORWARDER = `${PROJECT_ID}-gateway-forwarder`
+
 const BASE_ENV = { ...process.env, DO_NOT_TRACK: '1', SUPABASE_TELEMETRY_DISABLED: '1' }
 
 function log(msg) {
@@ -206,6 +211,29 @@ async function startApp(anonKey) {
   return appUrl
 }
 
+/**
+ * Storage answers a resumable (TUS) upload with a URL built from the API's
+ * public port, even when the caller is the blob edge function inside the
+ * Docker network, where the gateway listens on 8000. The function follows
+ * that URL (http://kong:55321/...) and gets "connection refused", so every
+ * image upload fails. A tiny TCP forwarder in the gateway container's network
+ * namespace makes the public port answer there too. It runs on an image the
+ * stack has already pulled (storage-api ships Node).
+ */
+function startGatewayForwarder() {
+  const ps = (filter) => run('docker', ['ps', '-a', '--filter', filter, '--format', '{{.Names}}\t{{.Image}}'], { capture: true }).stdout.trim()
+  const gateway = ps(`name=supabase_kong_${PROJECT_ID}`).split('\t')[0]
+  const nodeImage = ps(`name=supabase_storage_${PROJECT_ID}`).split('\t')[1]
+  if (!gateway || !nodeImage) throw new Error('gateway or storage container not found')
+  const forwarder = `const net=require('net');net.createServer(c=>{const u=net.connect(8000,'127.0.0.1');c.pipe(u).pipe(c);c.on('error',()=>u.destroy());u.on('error',()=>c.destroy())}).listen(${API_PORT},'0.0.0.0')`
+  stopGatewayForwarder()
+  run('docker', ['run', '-d', '--name', GATEWAY_FORWARDER, '--network', `container:${gateway}`, '--entrypoint', 'node', nodeImage, '-e', forwarder], { capture: true })
+}
+
+function stopGatewayForwarder() {
+  spawnSync('docker', ['rm', '-f', GATEWAY_FORWARDER], { stdio: 'ignore', env: BASE_ENV })
+}
+
 export async function up() {
   const t0 = Date.now()
   fs.mkdirSync(STACK, { recursive: true })
@@ -217,6 +245,7 @@ export async function up() {
   log('starting supabase (the first run pulls images; later runs reuse them)')
   supabase(['start', '-x', EXCLUDED_SERVICES.join(',')])
   supabase(['seed', 'buckets'], { capture: true })
+  startGatewayForwarder()
   const status = stackStatus()
 
   await startFunctions(status.ANON_KEY)
@@ -243,6 +272,7 @@ export async function down() {
   await stopDetached('functions')
   if (fs.existsSync(path.join(PROJECT, 'supabase')) && dockerReady()) {
     log('stopping supabase')
+    stopGatewayForwarder()
     supabase(['stop', '--no-backup'], { allowFail: true })
   }
   // Only stops dockerd if this script started it.

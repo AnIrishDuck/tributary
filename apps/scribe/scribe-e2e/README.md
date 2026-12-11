@@ -60,6 +60,9 @@ make e2e-down                     # stop everything
    `jsr:` imports itself.
 4. `supabase start` (with the services the tests don't use excluded), seeds
    the `tributary-blobs` bucket, and runs `supabase functions serve`.
+   It also starts a small TCP forwarder next to the API gateway: Storage hands
+   the `blob` function upload URLs on the API's public port, which nothing
+   listens on inside the Docker network, so image uploads fail without it.
 5. Builds `scribe-react` pointed at the stack and serves it on
    <http://127.0.0.1:55300/> with the same headers as `vercel.json`.
 
@@ -95,8 +98,34 @@ Use the fixtures and actions in [`tests/helpers.ts`](tests/helpers.ts):
   requests to the stack; any unexpected one fails the test. Declare expected
   ones with `allowProblem(/pattern/)`.
 
+## Worker mode
+
+The `worker-*.spec.ts` files cover what running the Tributary client in a
+worker changes: several tabs sharing one database, a follower tab taking over
+when the leader closes, background sync pacing (counted in requests to the
+server), sign-out / sign-in / "Clear", offline reading, encrypted local
+storage, and the features whose work moved into the worker (search indexing,
+images, collections). `openTab(page)` opens another tab on the same device.
+
 ## Known bugs
 
-`notes.spec.ts` has a test marked `test.fail()`: in the session that created a
-library, editing a note in it shows the new-note template instead of the note
-until the page is reloaded. Remove `test.fail()` once that is fixed.
+Each is pinned by a test marked `test.fail()`; Playwright reports when one
+starts passing, and then the `test.fail()` line should go.
+
+`worker-known-bugs.spec.ts` (all three are regressions from worker mode; the
+same tests pass on the build before it):
+
+- Signing in on a device that has no local data yet logs "Failed to fetch
+  home data: duplicate key ... local_migrations_pkey": the home page and the
+  worker's sync companion run the home library's local migrations at the same
+  time. Other tests allow this one error with `allowProblem(MIGRATION_RACE)`;
+  remove those calls when it is fixed.
+- A tab loaded directly on a library or note URL makes the worker poll the
+  server about 30 times a second for as long as it stays there.
+- Signing out logs "Failed to pass auth token to worker: ... connection is
+  closed" (`AUTH_PUSH_AFTER_CLOSE` in other tests).
+
+`worker-encrypted.spec.ts` (not specific to worker mode):
+
+- With encrypted storage on, after a reload a database file containing note
+  text is stored in IndexedDB unencrypted.

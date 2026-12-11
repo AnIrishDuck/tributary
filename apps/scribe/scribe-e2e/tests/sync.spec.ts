@@ -1,6 +1,7 @@
-import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote } from './helpers'
+import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, MIGRATION_RACE } from './helpers'
 
-test('a note written on one device syncs to another, and edits sync back', async ({ newDevice }) => {
+test('a note written on one device syncs to another, and edits sync back', async ({ newDevice, allowProblem }) => {
+  allowProblem(MIGRATION_RACE)
   const user = await createUser()
 
   // Device A: onboard, create a library and a note.

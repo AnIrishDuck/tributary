@@ -1,4 +1,4 @@
-import { test, expect, createUser, onboard, login, stack } from './helpers'
+import { test, expect, createUser, onboard, login, stack, MIGRATION_RACE } from './helpers'
 
 test('a new user sets a password from their recovery link and lands on an empty home', async ({ newDevice }) => {
   const user = await createUser()
@@ -10,7 +10,8 @@ test('a new user sets a password from their recovery link and lands on an empty 
   await expect(page.getByRole('button', { name: /create new library/i }).first()).toBeVisible()
 })
 
-test('the same user can sign in again with the password they chose', async ({ newDevice }) => {
+test('the same user can sign in again with the password they chose', async ({ newDevice, allowProblem }) => {
+  allowProblem(MIGRATION_RACE)
   const user = await createUser()
   await onboard(await newDevice(), user)
 

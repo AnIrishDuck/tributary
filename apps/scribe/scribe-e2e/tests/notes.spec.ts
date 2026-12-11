@@ -20,7 +20,6 @@ test('edit a note', async ({ newDevice }) => {
   await onboard(page, user)
   await createLibrary(page, 'Field Notes')
   await addNote(page, '# First Note\n\nThe original body.')
-  // Reload first: see the known-bug test below for what happens without it.
   await page.reload()
   await expect(page.getByText('The original body.')).toBeVisible({ timeout: 60_000 })
 
@@ -31,15 +30,10 @@ test('edit a note', async ({ newDevice }) => {
   await expect(page.getByText(/version: \w+ \(2\/2\)/)).toBeVisible()
 })
 
-// KNOWN BUG, expected to fail. In the session that created a library, the
-// editor for a note in it shows the new-note template instead of the note,
-// and stays that way while the editor is open (the editor waits for
-// syncStatus[prefix].synced, which this session has not set yet for the new
-// library). Pressing "Update Note" there would replace the note with the
-// template. A reload makes it work, as the test above shows.
-// When this starts passing, Playwright reports it: remove test.fail().
+// This was a known bug before worker mode: the editor showed the new-note
+// template until the page was reloaded. The worker's sync companion marks a
+// new library as synced without a reload, which fixed it.
 test('editing a note straight after creating it shows the note', async ({ newDevice }) => {
-  test.fail()
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)
