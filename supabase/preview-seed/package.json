@@ -1,0 +1,28 @@
+{
+  "name": "tributary-preview-seed",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Generates supabase/seed.sql (a test account with real, signed tributary streams) for local and preview-branch databases, and verifies a running stack against it.",
+  "scripts": {
+    "generate": "TRIBUTARY_LOG_LEVEL=5 tsx src/generate.ts",
+    "verify": "TRIBUTARY_LOG_LEVEL=5 tsx src/verify.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "TRIBUTARY_LOG_LEVEL=5 vitest run tests/"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.11",
+    "@supabase/supabase-js": "^2.97.0",
+    "scribe-data": "*",
+    "tributary-client": "*",
+    "tweetnacl": "^1.0.3",
+    "urlsafe-base64": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/urlsafe-base64": "^1.0.31",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^1.0.0"
+  }
+}

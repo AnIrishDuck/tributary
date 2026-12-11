@@ -18,6 +18,7 @@ jobs:
       scribe-react: ${{ steps.filter.outputs.scribe-react }}
       scribe-react-img: ${{ steps.filter.outputs.scribe-react-img }}
       scribe-cli: ${{ steps.filter.outputs.scribe-cli }}
+      supabase: ${{ steps.filter.outputs.supabase }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -48,6 +49,8 @@ jobs:
               - 'apps/scribe/scribe-react-img/**'
             scribe-cli:
               - 'apps/scribe/scribe-cli/**'
+            supabase:
+              - 'supabase/**'
 
   test-tributary-client:
     needs: changes
@@ -291,3 +294,77 @@ jobs:
         working-directory: apps/scribe/scribe-cli
       - run: npm test
         working-directory: apps/scribe/scribe-cli
+
+  # Unit tests for the preview seed: migrations + committed seed.sql applied to
+  # PGlite, streams verified and read back with the fixture credentials.
+  test-preview-seed:
+    needs: changes
+    if: >-
+      needs.changes.outputs.supabase == 'true' ||
+      needs.changes.outputs.scribe-data == 'true' ||
+      needs.changes.outputs.tributary-client == 'true' ||
+      needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+        working-directory: tributary-client
+      - run: npm run build
+        working-directory: apps/scribe/scribe-data
+      - run: npm run typecheck
+        working-directory: supabase/preview-seed
+      - run: npm test
+        working-directory: supabase/preview-seed
+
+  # Full local Supabase stack built from this branch, the same way a preview
+  # branch is: config, every migration from scratch, seed.sql, edge functions.
+  # Then the app's client code signs in and reads/writes through it.
+  supabase-stack:
+    needs: changes
+    if: >-
+      needs.changes.outputs.supabase == 'true' ||
+      needs.changes.outputs.scribe-data == 'true' ||
+      needs.changes.outputs.tributary-client == 'true' ||
+      needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # Keep in step with the version used to write supabase/config.jsonc.
+      SUPABASE: npx --yes supabase@3.5.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+        working-directory: tributary-client
+      - run: npm run build
+        working-directory: apps/scribe/scribe-data
+      - name: Validate Supabase config
+        run: $SUPABASE config validate
+      - name: Start Supabase (applies migrations and seed.sql)
+        run: $SUPABASE start -x realtime,imgproxy,mailpit,postgres-meta,studio,logflare,vector,supavisor
+      - name: Export local API URL and key
+        run: |
+          eval "$($SUPABASE status -o env)"
+          key="${ANON_KEY:-$PUBLISHABLE_KEY}"
+          if [ -z "$API_URL" ] || [ -z "$key" ]; then
+            echo "Could not read API_URL / ANON_KEY from supabase status" >&2
+            $SUPABASE status
+            exit 1
+          fi
+          echo "SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "SUPABASE_ANON_KEY=$key" >> "$GITHUB_ENV"
+      - name: Verify seed user, streams, functions and storage
+        run: npm run verify
+        working-directory: supabase/preview-seed
+      - name: Edge function logs
+        if: failure()
+        run: docker logs $(docker ps -qf name=supabase_edge_runtime) 2>&1 | tail -200 || true
+      - name: Stop Supabase
+        if: always()
+        run: $SUPABASE stop --no-backup
