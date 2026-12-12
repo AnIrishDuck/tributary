@@ -201,22 +201,26 @@ describe('scribeSyncCompanion', () => {
     expect(tab.latest(writer.streamId)!.finalIndex).toBe(settled)
   })
 
-  it('only reports the library the visible tab is viewing while it is focused', async () => {
+  it('brings the library the tab opened on up to date first, then the rest', async () => {
     const server = new FakeServer()
     const first = await createWriter(server)
     const second = await createWriter(server)
-    for (let i = 0; i < 3; i++) await second.writeNote()
+    for (let i = 0; i < 30; i++) await second.writeNote()
 
     const tab = origin(server)()
     await tab.remote.client.addWriteKey('scribe', first.secretKey)
     await tab.remote.client.addWriteKey('scribe', second.secretKey)
+    // Focused before anything has synced, as when a note is opened by URL.
     await tab.attach({ focus: second.streamId })
 
-    await waitFor(() => tab.latest(second.streamId)?.synced === true, 'focused library to sync')
-    expect(tab.latest(first.streamId)).toBeUndefined()
+    await waitFor(() => tab.latest(first.streamId)?.synced === true
+      && tab.latest(second.streamId)?.synced === true, 'both libraries to sync')
 
-    await tab.attach({ focus: null })
-    await waitFor(() => tab.latest(first.streamId)?.synced === true, 'other library to sync once focus is cleared')
+    // The other library was not touched until the focused one had been replayed.
+    const firstSeen = tab.states.findIndex(s => s.perStream[first.streamId] !== undefined)
+    const focusedThen = tab.states[firstSeen].perStream[second.streamId]
+    expect(focusedThen.currentIndex).toBe(focusedThen.finalIndex)
+    expect(focusedThen.finalIndex).toBeGreaterThan(30)
   })
 
   it('ignores progress for another application\'s streams', async () => {
