@@ -76,7 +76,10 @@ export interface SyncAttachState {
   appId: string;
   /** The client is not visible to the user. Sync slows down only when every attached client is hidden. */
   hidden?: boolean;
-  /** Stream to sync ahead of all others, or null to take every stream in turn. */
+  /**
+   * Stream to keep most current: it is synced on every pass, and the others
+   * take their turns only while it is caught up. Null treats all alike.
+   */
   focus?: string | null;
 }
 
