@@ -132,13 +132,18 @@ await check('signed-in user can store and read account config', async () => {
 
 await check('blob function can upload to and download from the tributary-blobs bucket', async () => {
   const data = nacl.randomBytes(64 * 1024)
-  const blob = await withClient(authedServer(), async client => {
+  // The blob function records the uploader's Origin header as the blob's domain and
+  // rejects uploads without one. Browsers send it automatically; from Node it is
+  // passed explicitly.
+  const origin = 'https://preview-verify.tributary.test'
+  const { downloaded, domain } = await withClient(authedServer(), async client => {
     const home = await client.addWriteKey(APP_ID, keys.homeKeyPair.secretKey)
     const b = home.blob()
-    const rootHash = await b.upload(data)
-    return b.download(rootHash)
+    const rootHash = await b.upload(data, origin)
+    return { downloaded: await b.download(rootHash), domain: (await b.getMetadata(rootHash))?.domain }
   })
-  assert(Buffer.from(blob).equals(Buffer.from(data)), 'downloaded blob differs from upload')
+  assert(Buffer.from(downloaded).equals(Buffer.from(data)), 'downloaded blob differs from upload')
+  assert(domain === origin, `blob recorded domain ${domain}, expected ${origin}`)
 })
 
 if (failures > 0) {
