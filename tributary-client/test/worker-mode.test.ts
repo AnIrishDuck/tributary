@@ -222,6 +222,38 @@ describe('worker mode', () => {
       expect((await stream.local().query('SELECT name FROM local_migrations')).rows).toEqual([{ name: '001_cache' }]);
     });
 
+    it('applies a local migration once when a tab and a companion both run it', async () => {
+      const key = newKey();
+      let ran = 0;
+      const migrations: Migration[] = [{
+        name: '001_cache',
+        up: async (db) => {
+          ran++;
+          await db.exec('CREATE TABLE cache (k text)');
+        },
+        down: async (db) => { await db.exec('DROP TABLE cache'); },
+      }];
+      let companionDone: Promise<void> = Promise.resolve();
+      let start!: () => void;
+      const { openTab } = origin(new FakeServer(), {
+        companion: async ({ client }) => {
+          const stream = await client.addWriteKey('app', key.privateKey);
+          start = () => { companionDone = migrate(stream.local(), migrations); };
+        },
+      });
+      const a = openTab();
+      const b = openTab();
+      const localA = (await a.remote.client.get('app', key.id))!.local();
+      const localB = (await b.remote.client.get('app', key.id))!.local();
+
+      // The leader's companion, the leader's tab and a follower tab, all at once.
+      start();
+      await Promise.all([companionDone, migrate(localA, migrations), migrate(localB, migrations)]);
+
+      expect(ran).toBe(1);
+      expect((await localA.query('SELECT name FROM local_migrations')).rows).toEqual([{ name: '001_cache' }]);
+    });
+
     it('stores and retrieves blobs', async () => {
       const { remote } = origin().openTab();
       const stream = await remote.client.addWriteKey('app', newKey().privateKey);
@@ -235,7 +267,9 @@ describe('worker mode', () => {
     it('closes cleanly', async () => {
       const { remote } = origin().openTab();
       await remote.client.list();
+      expect(remote.isClosed).toBe(false);
       await remote.close();
+      expect(remote.isClosed).toBe(true);
       await expect(remote.client.list()).rejects.toThrow('closed');
     });
   });
