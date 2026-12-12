@@ -240,9 +240,10 @@ remote.on('auth.refreshNeeded', async () => remote.setAuthToken(await refreshTok
 await remote.publish('app.ready', true, { sticky: true })
 ```
 
-Sync runs while at least one client is attached, takes every tracked stream in
-turn (or only the `focus` stream), and slows down when every attached client
-is `hidden`. Call `attach` again whenever a tab's visibility or focus changes.
+Sync runs while at least one client is attached and takes every tracked
+stream in turn. A `focus` stream is checked on every pass and the others wait
+until it has caught up. Sync slows down when every attached client is
+`hidden`. Call `attach` again whenever a tab's visibility or focus changes.
 
 Keeping application code out of the host means the same protocol can be served
 by something that cannot load that code — for example a native app shared by
