@@ -74,6 +74,36 @@ seed: build-client build-scribe-data
 build-scribe-data: build-client
 	cd apps/scribe/scribe-data && npm run build
 
+# End-to-end tests: scribe-react in headless Chromium against a throwaway local
+# Supabase stack (Docker). scribe-e2e is deliberately NOT an npm workspace: it
+# pulls in the Supabase CLI and Deno (~360MB), which nothing else needs.
+E2E_DIR := apps/scribe/scribe-e2e
+
+.PHONY: e2e-deps
+e2e-deps:
+	@test -d node_modules || npm ci
+	@test -x $(E2E_DIR)/node_modules/.bin/playwright || (cd $(E2E_DIR) && npm ci)
+
+# Start the stack, run every e2e test, stop the stack
+.PHONY: e2e
+e2e: e2e-deps
+	cd $(E2E_DIR) && npx playwright test
+
+# Start the stack and leave it running (iterate with: make e2e-run)
+.PHONY: e2e-up
+e2e-up: e2e-deps
+	cd $(E2E_DIR) && node scripts/stack.mjs up
+
+# Run the e2e tests against a stack started with e2e-up
+.PHONY: e2e-run
+e2e-run: e2e-deps
+	cd $(E2E_DIR) && E2E_STACK=external npx playwright test
+
+# Stop everything e2e-up started
+.PHONY: e2e-down
+e2e-down:
+	cd $(E2E_DIR) && node scripts/stack.mjs down
+
 # Install all dependencies (npm workspaces handles cross-package references)
 .PHONY: deps
 deps: deps-npm deps-supabase
@@ -141,6 +171,9 @@ help:
 	@echo "  test-client-encrypted - Run tributary-client tests with encrypted storage"
 	@echo "  test-cli-scripts  - Run cli-tests scripts"
 	@echo "  test-preview-seed - Test migrations + generated seed.sql"
+	@echo "  e2e               - Run scribe end-to-end tests (starts and stops a local stack)"
+	@echo "  e2e-up / e2e-down - Start / stop the e2e stack (Supabase in Docker + the app)"
+	@echo "  e2e-run           - Run the e2e tests against a stack started with e2e-up"
 	@echo ""
 	@echo "Database:"
 	@echo "  seed              - Regenerate supabase/seed.sql from fixtures"
