@@ -348,6 +348,23 @@ jobs:
         run: $SUPABASE config validate
       - name: Start Supabase (applies migrations and seed.sql)
         run: $SUPABASE start -x realtime,imgproxy,mailpit,postgres-meta,studio,logflare,vector,supavisor
+      - name: Forward the public API port inside the gateway container
+        # Local-stack quirk (production is unaffected): Storage answers a resumable
+        # upload with a URL on the API's public port (http://kong:54321/...). The blob
+        # function follows it from inside the Docker network, where the gateway listens
+        # on 8000, and gets "connection refused". Make 54321 answer there too, using the
+        # storage image (already pulled, ships Node). Same fix as the scribe e2e stack.
+        run: |
+          gateway=$(docker ps --filter name=supabase_kong_tributary --format '{{.Names}}')
+          node_image=$(docker ps --filter name=supabase_storage_tributary --format '{{.Image}}')
+          if [ -z "$gateway" ] || [ -z "$node_image" ]; then
+            echo "gateway or storage container not found" >&2
+            docker ps
+            exit 1
+          fi
+          docker run -d --name tributary-gateway-forwarder --network "container:$gateway" \
+            --entrypoint node "$node_image" -e \
+            "const net=require('net');net.createServer(c=>{const u=net.connect(8000,'127.0.0.1');c.pipe(u).pipe(c);c.on('error',()=>u.destroy());u.on('error',()=>c.destroy())}).listen(54321,'0.0.0.0')"
       - name: Export local API URL and key
         run: |
           eval "$($SUPABASE status -o env)"
@@ -367,4 +384,6 @@ jobs:
         run: docker logs $(docker ps -qf name=supabase_edge_runtime) 2>&1 | tail -200 || true
       - name: Stop Supabase
         if: always()
-        run: $SUPABASE stop --no-backup
+        run: |
+          docker rm -f tributary-gateway-forwarder >/dev/null 2>&1 || true
+          $SUPABASE stop --no-backup
