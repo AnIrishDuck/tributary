@@ -1,6 +1,6 @@
 // Tests verifying that bad local operations are caught before syncing to server
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createTestServer, createTestClient } from '../src/index';
+import { FakeServer, createTestClient } from '../src/index';
 import * as base64url from 'urlsafe-base64';
 import nacl from 'tweetnacl';
 
@@ -10,7 +10,8 @@ describe('Write operation protection', () => {
   let testPrivateKeyBase64: string;
 
   beforeEach(() => {
-    testServer = createTestServer();
+    // These tests inspect FakeServer's internal blob map, so they need a FakeServer.
+    testServer = new FakeServer();
     testKeyPair = nacl.sign.keyPair();
     testPrivateKeyBase64 = base64url.encode(Buffer.from(testKeyPair.secretKey));
   });
