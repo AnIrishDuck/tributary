@@ -18,7 +18,7 @@ make e2e
 ```
 
 That installs this package's dependencies if needed, starts the stack, runs
-every test, and stops the stack again. A warm run takes about 1.5 minutes;
+every test, and stops the stack again. A warm run takes about 5 minutes;
 the first run on a machine also pulls the Supabase images.
 
 To iterate, keep the stack up between runs:
@@ -30,7 +30,8 @@ cd apps/scribe/scribe-e2e && E2E_STACK=external npx playwright test sync   # one
 make e2e-down                     # stop everything
 ```
 
-`make e2e-up` rebuilds the app, so rerun it after changing app code.
+`make e2e-up` rebuilds the app, so rerun it after changing app code; with the
+stack already up, `npm run stack:app` here rebuilds and restarts only the app.
 `E2E_SKIP_BUILD=1` skips rebuilding `tributary-client` and `scribe-data`.
 
 ### When a test fails
@@ -60,7 +61,8 @@ make e2e-down                     # stop everything
    `jsr:` imports itself.
 4. `supabase start` (with the services the tests don't use excluded), seeds
    the `tributary-blobs` bucket, and runs `supabase functions serve`.
-5. Builds `scribe-react` pointed at the stack and serves it on
+5. Builds `scribe-react` pointed at the stack, twice (see
+   [Two builds of the app](#two-builds-of-the-app)), and serves it on
    <http://127.0.0.1:55300/> with the same headers as `vercel.json`.
 
 The stack uses project id `tributary-e2e` and ports 553xx (API on 55321,
@@ -95,8 +97,58 @@ Use the fixtures and actions in [`tests/helpers.ts`](tests/helpers.ts):
   requests to the stack; any unexpected one fails the test. Declare expected
   ones with `allowProblem(/pattern/)`.
 
+### Several tabs
+
+Tabs of one browser share one local database through the Tributary worker:
+each tab's worker joins an election, and the leader owns the database and
+background sync. [`tests/tabs.ts`](tests/tabs.ts) has what a multi-tab test
+needs:
+
+- `seed(newDevice)` gives a user with a library and a note; `openTab(page)`
+  opens another tab in the same browser; `writeNote` / `expectNotes` /
+  `expectNotesOnServer` write through one tab and check the others and the
+  server.
+- `expectElection([tabs])` waits until exactly those tabs are in the election
+  and says which one leads. The app does not show this anywhere, so it is read
+  from the Web Locks the election is made of (`navigator.locks.query()`).
+- `databaseState(page)` reads which migrations each library has had, by
+  starting one more worker from the app's own worker script and asking the
+  leader over the wire protocol.
+
+Taking a leader away rejects writes that were in flight. Tests that do it
+declare what the app logs about that (`allowProblem(HAND_OVER_NOISE)`).
+
+### Two builds of the app
+
+The app server holds two builds: `current`, the app as it is in the repo, and
+`future`, the same sources plus what a later release might add: a local
+migration, a synced migration and a marker on `<html>`
+([`future/vite.config.ts`](future/vite.config.ts)). Every browser gets
+`current` until a test calls `deploy(page, 'future')`, which sets a cookie on
+that browser context only. From then on its page loads are served the future
+build, while tabs that are already open keep running what they loaded: a
+deploy, as that one browser sees it. `deploy(page, 'current')` is a rollback.
+
+The app is a PWA, so a deploy reaches a browser through its service worker,
+one page load late. `openTabOn(page, build)` and `reloadOnto(page, build)`
+take care of that. See [`tests/upgrade.spec.ts`](tests/upgrade.spec.ts).
+
+To give the future build something else, extend `future/vite.config.ts`; it
+fails the build if the code it patches has moved.
+
 ## Known bugs
 
-`notes.spec.ts` has a test marked `test.fail()`: in the session that created a
-library, editing a note in it shows the new-note template instead of the note
-until the page is reloaded. Remove `test.fail()` once that is fixed.
+Tests marked `test.fail()` document bugs and gaps; each has a comment saying
+what goes wrong. Playwright reports it when one starts passing: remove its
+`test.fail()` then.
+
+- `multi-tab.spec.ts`: after signing out in one tab the other tabs keep the
+  database open; a different user signing in on such a tab's login screen is
+  shown the first account's libraries; signing out logs errors; "Clear" with
+  another tab open leaves the local database in place; a tab whose worker
+  died never recovers.
+  One more is described in a comment but not asserted, because it depends on
+  timing: a save interrupted by a hand-over is reported as failed although it
+  often went through, and saving again then duplicates the note.
+- `upgrade.spec.ts`: while a tab on the old release leads, a tab on the new
+  release does not get its new local migrations outside the home library.

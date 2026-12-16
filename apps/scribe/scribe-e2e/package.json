@@ -8,6 +8,7 @@
     "test": "playwright test",
     "stack:up": "node scripts/stack.mjs up",
     "stack:down": "node scripts/stack.mjs down",
+    "stack:app": "node scripts/stack.mjs app",
     "stack:status": "node scripts/stack.mjs status",
     "typecheck": "tsc --noEmit"
   },

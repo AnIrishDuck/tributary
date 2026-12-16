@@ -114,10 +114,12 @@ export const test = base.extend<Fixtures>({
     })
 
     if (testInfo.status !== testInfo.expectedStatus) {
-      for (const { label, page } of devices) {
-        if (page.isClosed()) continue
-        const body = await page.screenshot({ fullPage: true }).catch(() => null)
-        if (body) await testInfo.attach(`${label}.png`, { body, contentType: 'image/png' })
+      for (const { label, context } of devices) {
+        // Every tab of the device, not just the one newDevice() returned.
+        for (const [i, page] of context.pages().entries()) {
+          const body = await page.screenshot({ fullPage: true }).catch(() => null)
+          if (body) await testInfo.attach(`${label}${i ? ` tab ${i + 1}` : ''}.png`, { body, contentType: 'image/png' })
+        }
       }
     }
     for (const { context } of devices) await context.close()

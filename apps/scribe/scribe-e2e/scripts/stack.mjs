@@ -6,6 +6,7 @@
 //
 //   node scripts/stack.mjs up      # start everything, write .stack/env.json
 //   node scripts/stack.mjs down    # stop everything this script started
+//   node scripts/stack.mjs app     # rebuild and restart only the app
 //   node scripts/stack.mjs status  # print .stack/env.json if the stack is up
 //
 // `up` does, in order:
@@ -19,7 +20,8 @@
 //      functions' esm.sh / jsr imports itself.
 //   4. `supabase start` (migrations apply on a fresh database), seed the
 //      storage bucket, then `supabase functions serve`.
-//   5. Build scribe-react against the local stack and serve it with the
+//   5. Build scribe-react against the local stack, twice (the app as it is,
+//      and a "future release" for the upgrade tests), and serve both with the
 //      production headers.
 //
 // Long-running children (dockerd, functions serve, the static server) are
@@ -188,22 +190,45 @@ async function startFunctions(anonKey) {
   log('edge functions healthy')
 }
 
+// The builds the app server holds. `current` is the app as it is in the repo
+// and what a browser gets by default; `future` is the same app plus what a
+// later release might add (see future/vite.config.ts). A test deploys the
+// future build to one browser context with a cookie (see static-server.mjs).
+const BUILDS = [
+  { name: 'current', args: [] },
+  { name: 'future', args: ['--config', path.join(PKG, 'future/vite.config.ts')] },
+]
+
 async function startApp(anonKey) {
-  const dist = path.join(STACK, 'app')
-  log('building scribe-react against the local stack')
-  run(bin('vite'), ['build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'warn'], {
-    cwd: path.join(ROOT, 'apps/scribe/scribe-react'),
-    env: {
-      ...BASE_ENV,
-      VITE_API_URL: `${API_URL}/functions/v1`,
-      VITE_API_KEY: anonKey,
-      VITE_SUPABASE_PROJECT_URL: API_URL,
-    },
-  })
-  spawnDetached('app', process.execPath, [path.join(PKG, 'scripts/static-server.mjs'), dist, String(APP_PORT)])
+  const served = []
+  for (const { name, args } of BUILDS) {
+    const dist = path.join(STACK, 'app', name)
+    log(`building scribe-react (${name}) against the local stack`)
+    run(bin('vite'), ['build', ...args, '--outDir', dist, '--emptyOutDir', '--logLevel', 'warn'], {
+      cwd: path.join(ROOT, 'apps/scribe/scribe-react'),
+      env: {
+        ...BASE_ENV,
+        VITE_API_URL: `${API_URL}/functions/v1`,
+        VITE_API_KEY: anonKey,
+        VITE_SUPABASE_PROJECT_URL: API_URL,
+      },
+    })
+    served.push(`${name}=${dist}`)
+  }
+  spawnDetached('app', process.execPath, [path.join(PKG, 'scripts/static-server.mjs'), String(APP_PORT), ...served])
   const appUrl = `http://127.0.0.1:${APP_PORT}/`
   await waitFor('the app server', async () => (await fetch(appUrl)).ok, 30_000)
   return appUrl
+}
+
+/** Rebuilds and restarts only the app, against a stack that is already up. */
+export async function restartApp() {
+  const env = readEnv()
+  await stopDetached('app')
+  fs.rmSync(path.join(STACK, 'app'), { recursive: true, force: true })
+  buildDependencies()
+  await startApp(env.anonKey)
+  log('app rebuilt and restarted')
 }
 
 export async function up() {
@@ -262,9 +287,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (cmd === 'up') await up()
     else if (cmd === 'down') await down()
+    else if (cmd === 'app') await restartApp()
     else if (cmd === 'status') console.log(JSON.stringify(readEnv(), null, 2))
     else {
-      console.error('usage: stack.mjs up|down|status')
+      console.error('usage: stack.mjs up|down|app|status')
       process.exit(2)
     }
   } catch (err) {
