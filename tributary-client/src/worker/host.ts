@@ -44,8 +44,13 @@ interface TokenServer {
 /**
  * The version mark: the highest versions that have ever opened this database.
  * Its location and columns are part of the frozen core (see protocol.ts).
+ *
+ * It lives in Tributary's own `tributary` schema, beside the tables
+ * TributaryClient keeps there. No stream schema can take that name: a stream
+ * schema is always `<appId>_<schemaId>`. Always address the mark by its
+ * qualified name.
  */
-const MARK_TABLE = 'tributary_worker.version_mark';
+const MARK_TABLE = 'tributary.version_mark';
 
 /** Read the mark without changing anything. Null for a database no host has opened. */
 export async function readVersionMark(db: PGliteInterface): Promise<Versions | null> {
@@ -57,7 +62,7 @@ export async function readVersionMark(db: PGliteInterface): Promise<Versions | n
 
 async function raiseVersionMark(db: PGliteInterface, versions: Versions): Promise<void> {
   await db.exec(`
-    CREATE SCHEMA IF NOT EXISTS tributary_worker;
+    CREATE SCHEMA IF NOT EXISTS tributary;
     CREATE TABLE IF NOT EXISTS ${MARK_TABLE} (
       only_row BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (only_row),
       protocol INTEGER NOT NULL,
