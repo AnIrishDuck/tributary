@@ -190,3 +190,68 @@ export async function editNote(page: Page, currentText: string, markdown: string
   await page.getByRole('button', { name: 'Update Note' }).click()
   await expect(page).not.toHaveURL(/&edit$/)
 }
+
+// ---------------------------------------------------------------------------
+// More actions and server-side checks
+// ---------------------------------------------------------------------------
+
+/** Opens the app in another tab of the same device (same browser context, so the same IndexedDB). */
+export async function openTab(existing: Page, url: string = stack().appUrl): Promise<Page> {
+  const page = await existing.context().newPage()
+  await page.goto(url)
+  return page
+}
+
+/** Goes to the home page (the library list) and waits for it. */
+export async function goHome(page: Page): Promise<void> {
+  await page.goto(`${stack().appUrl}#/`)
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({ timeout: 60_000 })
+}
+
+/** Opens a library from the home page. */
+export async function openLibrary(page: Page, name: string): Promise<void> {
+  await page.getByRole('heading', { name, level: 4 }).click()
+  await expect(page.getByRole('button', { name: 'Edit collection' })).toHaveText(name, { timeout: 60_000 })
+}
+
+/** Signs out through the account menu and waits for the login screen. */
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.locator('input[type=email]')).toBeVisible({ timeout: 60_000 })
+}
+
+/**
+ * Counts the requests a device makes to the stream edge function during
+ * `ms` milliseconds.
+ */
+export async function countStreamRequests(page: Page, ms: number): Promise<number> {
+  let count = 0
+  const onRequest = (req: { url(): string }) => {
+    if (req.url().includes('/functions/v1/stream')) count++
+  }
+  page.context().on('request', onRequest)
+  await page.waitForTimeout(ms)
+  page.context().off('request', onRequest)
+  return count
+}
+
+/** Number of stream entries the user has uploaded (service role, bypasses RLS). */
+export async function serverBlobCount(ownerId: string): Promise<number> {
+  const { apiUrl, serviceRoleKey } = stack()
+  const res = await fetch(`${apiUrl}/rest/v1/blobs?select=owner_id&owner_id=eq.${ownerId}`, {
+    headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, Prefer: 'count=exact' },
+  })
+  if (!res.ok) throw new Error(`blob count failed (${res.status})`)
+  return Number(res.headers.get('content-range')?.split('/')[1] ?? NaN)
+}
+
+/** In-app navigation (hash router): changes the route without reloading the page. */
+export async function navigate(page: Page, url: string): Promise<void> {
+  await page.evaluate((hash) => { window.location.hash = hash }, new URL(url).hash)
+}
+
+/** The library URL (note list) for a page that is somewhere inside a library. */
+export function libraryUrlOf(page: Page): string {
+  return page.url().replace(/(#\/(?:pk|n)\/[^/]+\/).*$/, '$1')
+}

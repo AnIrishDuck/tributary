@@ -60,6 +60,9 @@ make e2e-down                     # stop everything
    `jsr:` imports itself.
 4. `supabase start` (with the services the tests don't use excluded), seeds
    the `tributary-blobs` bucket, and runs `supabase functions serve`.
+   It also starts a small TCP forwarder next to the API gateway: Storage hands
+   the `blob` function upload URLs on the API's public port, which nothing
+   listens on inside the Docker network, so image uploads fail without it.
 5. Builds `scribe-react` pointed at the stack and serves it on
    <http://127.0.0.1:55300/> with the same headers as `vercel.json`.
 
@@ -94,9 +97,16 @@ Use the fixtures and actions in [`tests/helpers.ts`](tests/helpers.ts):
 - Every device is watched for console errors, uncaught exceptions and failed
   requests to the stack; any unexpected one fails the test. Declare expected
   ones with `allowProblem(/pattern/)`.
+- `openTab(page)` opens another tab on the same device; `navigate(page, url)`
+  changes route without a reload; `serverBlobCount(userId)` and
+  `countStreamRequests(page, ms)` check what reached the server.
 
 ## Known bugs
 
 `notes.spec.ts` has a test marked `test.fail()`: in the session that created a
 library, editing a note in it shows the new-note template instead of the note
 until the page is reloaded. Remove `test.fail()` once that is fixed.
+
+`encrypted-storage.spec.ts` has another: with encrypted storage on, after a
+reload a database file containing note text is stored in IndexedDB
+unencrypted.
