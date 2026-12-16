@@ -26,3 +26,4 @@ export { createLogger } from './logger.js';
 export type {
   TributaryClientApi, TributaryStreamApi, TributaryLocalApi, TributaryBlobApi, TransactionApi, QueryResults,
 } from './api.js';
+export * from './worker/index.js';

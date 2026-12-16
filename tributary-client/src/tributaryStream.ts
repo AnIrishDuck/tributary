@@ -642,9 +642,11 @@ export class TributaryStream implements TributaryStreamApi {
       }
     }
 
-    // Phase 2: Apply all write blobs in a single transaction (1 DB round-trip).
-    // PGliteWorker batches the entire transaction callback into one postMessage
-    // exchange, so this is dramatically faster than one transaction per blob.
+    // Phase 2: Apply all write blobs in a single transaction, which is much
+    // faster than one transaction per blob. Note that each tx call below is
+    // still its own database call: this method must run in the same thread as
+    // PGlite (see ./worker) — driven across a worker boundary it costs several
+    // messages per blob.
     //
     // Before starting the DB work, fire off a prefetch for the next batch so
     // the network request runs concurrently with the transaction.

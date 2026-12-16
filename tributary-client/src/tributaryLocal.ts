@@ -14,6 +14,9 @@ export class TributaryLocal implements TributaryLocalApi {
   /** TributaryLocal does not produce blobs. */
   readonly lastBlobIndex: null = null;
 
+  /** migrate() applies and records each migration in one transaction. */
+  readonly atomicMigrations = true;
+
   constructor(pglite: PGliteInterface, schemaName: string) {
     this.pglite = pglite;
     this.schemaName = schemaName;
