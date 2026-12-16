@@ -312,6 +312,14 @@ previous holder's database.
   locks, so it can block a destroy and can write under a worker-mode leader.
   That is a wider problem than this plan.
 
+## Not in this plan
+
+- **Expired access token on reads.** `TributaryServer` refreshes the token on
+  a 401 only in `storeBlob`; the reads a save does first fail with
+  `401 - Invalid JWT`. That is fixed separately. The "token refresh fails for
+  good" row above depends on it: until reads go through the refresher, a dead
+  session shows up as a failed read, not as a session end.
+
 ## Order of work
 
 1. Runtime PR: control record, generations, `shutdownAll`, `destroy`, with
