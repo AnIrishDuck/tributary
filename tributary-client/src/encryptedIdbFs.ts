@@ -9,6 +9,11 @@
  *     - storeRemoteEntry: encrypts entry.contents before store.put()
  *     - loadRemoteEntry:  decrypts entry.contents after store.get()
  *
+ *   File contents arrive from MEMFS as either Uint8Array or Int8Array; both
+ *   are encrypted, and what we store is always a Uint8Array. A stored
+ *   non-Uint8Array is therefore plaintext written by an earlier version that
+ *   missed Int8Array contents: loadRemoteEntry re-stores it encrypted.
+ *
  *   Because we own the entire IDBFS implementation, all internal method calls
  *   (syncfs → reconcile → store/load) go through our object. No monkey-patching
  *   or proxying needed — we control the full call chain.
@@ -56,6 +61,11 @@ export function decryptBlob(encrypted: Uint8Array, key: Uint8Array): Uint8Array 
     throw new Error('EncryptedIdbFs: decryption failed (wrong key or corrupted data)')
   }
   return plaintext
+}
+
+/** View any typed array's bytes as a Uint8Array, without copying. */
+function asBytes(view: ArrayBufferView): Uint8Array {
+  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
 }
 
 // ── Encrypted IDBFS implementation ──────────────────────────────────────
@@ -363,11 +373,23 @@ export function createEncryptedIdbfs(fs: any, memfs: any, encKey: Uint8Array): a
       const req = store.get(path)
       req.onsuccess = (event: any) => {
         const entry = event.target.result
-        if (entry?.contents instanceof Uint8Array && entry.contents.length > 0) {
-          try {
-            entry.contents = decryptBlob(entry.contents, encKey)
-          } catch (e) {
-            return callback(e)
+        const contents = entry?.contents
+        if (ArrayBuffer.isView(contents) && contents.byteLength > 0) {
+          if (contents instanceof Uint8Array) {
+            try {
+              entry.contents = decryptBlob(contents, encKey)
+            } catch (e) {
+              return callback(e)
+            }
+          } else {
+            // Plaintext left behind by versions that only encrypted
+            // Uint8Array contents (encrypted blobs are always Uint8Array).
+            // Use it as-is, and replace the stored copy with an encrypted one.
+            try {
+              store.put({ ...entry, contents: encryptBlob(asBytes(contents), encKey) }, path)
+            } catch (e) {
+              return callback(e)
+            }
           }
         }
         callback(null, entry)
@@ -383,8 +405,11 @@ export function createEncryptedIdbfs(fs: any, memfs: any, encKey: Uint8Array): a
       entry: any, callback: (err?: any) => void,
     ) => {
       const toStore = { ...entry }
-      if (toStore.contents instanceof Uint8Array && toStore.contents.length > 0) {
-        toStore.contents = encryptBlob(toStore.contents, encKey)
+      // MEMFS hands us whatever typed array the file was written from — often
+      // an Int8Array (a slice of the wasm heap) — so encrypt any view, not
+      // just Uint8Array.
+      if (ArrayBuffer.isView(toStore.contents) && toStore.contents.byteLength > 0) {
+        toStore.contents = encryptBlob(asBytes(toStore.contents), encKey)
       }
       try {
         const req = store.put(toStore, path)
