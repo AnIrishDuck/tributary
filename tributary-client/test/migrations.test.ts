@@ -166,6 +166,47 @@ describe('Migration system', () => {
         { name: '002_create_beta', blob_index: null },
       ]);
     });
+
+    it('applies a migration once when two callers migrate at the same time', async () => {
+      let ran = 0;
+      // Deliberately not idempotent: a second run would fail outright.
+      const once: Migration = {
+        name: '001_once',
+        up: async (db: MigratableDb) => {
+          ran++;
+          await db.exec('CREATE TABLE once (id INTEGER PRIMARY KEY)');
+          await db.exec('INSERT INTO once VALUES ($1)', [1]);
+        },
+        down: async (db: MigratableDb) => {
+          await db.exec('DROP TABLE once');
+        },
+      };
+
+      await Promise.all([migrate(local, [once, migrationB]), migrate(local, [once, migrationB])]);
+
+      expect(ran).toBe(1);
+      expect((await local.query('SELECT id FROM once')).rows).toEqual([{ id: 1 }]);
+      expect((await local.query('SELECT name FROM local_migrations ORDER BY name')).rows).toEqual([
+        { name: '001_once' },
+        { name: '002_create_beta' },
+      ]);
+    });
+
+    it('leaves nothing behind when a migration fails part-way', async () => {
+      const broken: Migration = {
+        name: '001_broken',
+        up: async (db: MigratableDb) => {
+          await db.exec('CREATE TABLE half (id INTEGER PRIMARY KEY)');
+          await db.exec('SELECT * FROM no_such_table');
+        },
+        down: async () => {},
+      };
+
+      await expect(migrate(local, [broken])).rejects.toThrow();
+
+      await expect(local.query('SELECT * FROM half')).rejects.toThrow();
+      expect((await local.query('SELECT name FROM local_migrations')).rows).toEqual([]);
+    });
   });
 
   describe('TributaryStream', () => {

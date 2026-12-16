@@ -18,6 +18,15 @@ export interface MigratableDb {
    * does not produce blobs (e.g. TributaryLocal).
    */
   lastBlobIndex: number | null;
+  /**
+   * Set by local (non-synced) databases. Each migration is then checked,
+   * applied and recorded inside one transaction, so two callers migrating the
+   * same database at once — two tabs, or a tab and a worker companion — cannot
+   * both apply it: the second waits and then finds it already recorded.
+   * Requires `transaction`.
+   */
+  readonly atomicMigrations?: boolean;
+  transaction?<T>(callback: (tx: any) => Promise<T>): Promise<T>;
 }
 
 /** A single migration with a unique name and up/down functions. */
@@ -119,6 +128,22 @@ export async function migrate(
     for (const migration of batch) {
       if (applied.has(migration.name)) continue;
 
+      if (db.atomicMigrations && db.transaction) {
+        await db.transaction(async (tx) => {
+          const inTx = transactionDb(db, tx);
+          // Someone else may have applied it since the check above.
+          const again = await inTx.query(`SELECT 1 FROM "${tableName}" WHERE name = $1`, [migration.name]);
+          if (again.rows.length > 0) return;
+          info(`Running migration "${migration.name}" (table: ${tableName})`);
+          await migration.up(inTx);
+          await inTx.exec(
+            `INSERT INTO "${tableName}" (name, applied_at, blob_index) VALUES ($1, $2, $3)`,
+            [migration.name, new Date().toISOString(), null],
+          );
+        });
+        continue;
+      }
+
       info(`Running migration "${migration.name}" (table: ${tableName})`);
       await migration.up(db);
       const blobIndex = db.lastBlobIndex;
@@ -128,6 +153,23 @@ export async function migrate(
       );
     }
   }
+}
+
+/**
+ * A MigratableDb whose statements run inside the open transaction `tx`.
+ * Calling the outer db from within its own transaction would wait forever.
+ */
+function transactionDb(db: MigratableDb, tx: any): MigratableDb {
+  return {
+    defaultMigrationsTable: db.defaultMigrationsTable,
+    lastBlobIndex: null,
+    query: (sql, params) => tx.query(sql, params),
+    // An in-process transaction's exec() takes no parameters.
+    exec: async (sql, params) => {
+      if (params && params.length > 0) await tx.query(sql, params);
+      else await tx.exec(sql);
+    },
+  };
 }
 
 /**

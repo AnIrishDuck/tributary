@@ -1,95 +1,76 @@
-import { PGlite, PGliteInterface } from '@electric-sql/pglite'
-import { PGliteWorker } from '@electric-sql/pglite/worker'
-import { EncryptedIdbFs } from 'tributary-client'
+import { connectTributaryWorker, type RemoteTributary } from 'tributary-client'
+import type { ScribeWorkerConfig } from './workerConfig'
+
+/** How long to wait for the worker to flush and close before terminating it. */
+const CLOSE_TIMEOUT_MS = 5000
 
 /**
- * Whether to run PGlite in a background Web Worker or in the foreground
- * (main thread). Foreground avoids worker overhead but blocks the UI during
- * heavy queries; background keeps the main thread free.
+ * This tab's connection to the Tributary worker, which hosts the PGlite
+ * database (persisted to IndexedDB), the Tributary client and background sync.
  */
-const USE_BACKGROUND_WORKER = false
+let current: { remote: RemoteTributary; worker: Worker; dbName: string } | null = null
 
 /**
- * PGlite database instance with IndexedDB persistence
- */
-let dbInstance: PGliteInterface | null = null
-let currentDbName: string | null = null
-
-/**
- * Get or create the PGlite instance.
+ * Start (or return) this tab's Tributary worker for a database.
  *
- * When USE_BACKGROUND_WORKER is true the instance is a PGliteWorker backed by
- * a dedicated Web Worker thread. When false the instance runs directly on the
- * main thread.
+ * All tabs open on the same `dbName` share one database: their workers elect a
+ * leader that owns it, and the others relay to the leader. If the leader's tab
+ * closes, another tab's worker reopens the database and takes over.
  *
- * @param dbName - Name of the IndexedDB database (optional, defaults to 'scribe-db')
- * @param encryptionKey - Optional 32-byte nacl.secretbox key for at-rest encryption.
- *   When provided, all data persisted to IndexedDB is encrypted. Derive this
- *   from the user's login via deriveStorageKey().
- * @returns PGlite-compatible instance
+ * @param dbName - Name of the IndexedDB database (defaults to 'scribe-db')
+ * @param config - Server settings and, optionally, the 32-byte at-rest
+ *   encryption key (derive it from the user's login via deriveStorageKey()).
  */
-export function getPGlite(dbName?: string, encryptionKey?: Uint8Array): PGliteInterface {
-  if (dbInstance) {
-    return dbInstance
+export function openTributary(dbName: string | undefined, config: ScribeWorkerConfig): RemoteTributary {
+  if (current) {
+    return current.remote
   }
 
   const databaseName = dbName || 'scribe-db'
-  currentDbName = databaseName
-
-  if (encryptionKey) {
-    // Encrypted at-rest storage — uses our custom filesystem
-    dbInstance = new PGlite({
-      fs: new EncryptedIdbFs(databaseName, encryptionKey) as any,
-      relaxedDurability: true,
-    })
-  } else if (USE_BACKGROUND_WORKER) {
-    dbInstance = new PGliteWorker(
-      new Worker(new URL('./pglite-worker.ts', import.meta.url), {
-        type: 'module',
-      }),
-      {
-        dataDir: `idb://${databaseName}`,
-        relaxedDurability: true,
-      },
-    )
-  } else {
-    dbInstance = new PGlite({
-      dataDir: `idb://${databaseName}`,
-      relaxedDurability: true,
-    })
-  }
-
-  return dbInstance
+  const worker = new Worker(new URL('./tributary-worker.ts', import.meta.url), {
+    type: 'module',
+    name: 'tributary',
+  })
+  const remote = connectTributaryWorker(worker, { name: databaseName, config })
+  current = { remote, worker, dbName: databaseName }
+  return remote
 }
 
 /**
- * Close the PGlite instance
- * Should be called on application shutdown
+ * Disconnect this tab from the database and stop its worker. If this tab's
+ * worker was the leader it closes the database first; another open tab then
+ * takes over. Should be called on logout.
  */
-export async function closePGlite(): Promise<void> {
-  if (dbInstance) {
-    await dbInstance.close()
-    dbInstance = null
-    currentDbName = null
+export async function closeTributary(): Promise<void> {
+  if (!current) return
+  const { remote, worker } = current
+  current = null
+  try {
+    await Promise.race([
+      remote.close(),
+      new Promise<void>((resolve) => setTimeout(resolve, CLOSE_TIMEOUT_MS)),
+    ])
+  } finally {
+    worker.terminate()
   }
 }
 
 /**
- * Close PGlite and wipe all IndexedDB databases.
+ * Close the database and wipe all IndexedDB databases.
  * Used as a nuclear recovery option (e.g. "Clear Local Data & Retry").
  */
 export async function wipePGlite(): Promise<void> {
-  await closePGlite()
+  await closeTributary()
   await deleteIndexedDBs(() => true)
 }
 
 /**
- * Close PGlite and wipe IndexedDB databases belonging to a given logical
+ * Close the database and wipe IndexedDB databases belonging to a given logical
  * database.  PGlite's IdbFs stores data under `/pglite/{name}`, so we match
  * both the raw name and the `/pglite/` prefixed variant.
  */
 export async function wipeDatabase(dbName: string): Promise<void> {
-  await closePGlite()
+  await closeTributary()
   const pgliteName = `/pglite/${dbName}`
   await deleteIndexedDBs((name) => name === dbName || name.startsWith(pgliteName))
 }
@@ -131,5 +112,5 @@ async function deleteIndexedDBs(predicate: (name: string) => boolean): Promise<v
  * Get the database name being used
  */
 export function getDatabaseName(): string {
-  return currentDbName || 'scribe-db'
+  return current?.dbName || 'scribe-db'
 }

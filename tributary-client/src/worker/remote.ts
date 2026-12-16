@@ -141,6 +141,7 @@ async function runTransaction<T>(
 export class RemoteTributaryLocal implements TributaryLocalApi {
   readonly defaultMigrationsTable = 'local_migrations';
   readonly lastBlobIndex: null = null;
+  readonly atomicMigrations = true;
 
   constructor(private call: Call, private rawSchemaName: string) {}
 
@@ -374,6 +375,11 @@ export class RemoteTributary implements TributaryConnection {
       },
     };
     port.addEventListener('message', (ev) => this.onMessage(ev.data as PortMessage));
+  }
+
+  /** True once close() has been called; every further call rejects. */
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   /** The current leader, or null until one has been elected. */
