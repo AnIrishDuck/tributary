@@ -57,6 +57,23 @@ test-cli-scripts:
 		echo "All cli-tests scripts completed (some may have expected failures)"; \
 	fi
 
+# Test migrations + generated seed.sql (PGlite, no server needed)
+.PHONY: test-preview-seed
+test-preview-seed: build-client build-scribe-data
+	@echo "Running preview-seed tests..."
+	cd supabase/preview-seed && npm test
+
+# Regenerate supabase/seed.sql from supabase/preview-seed/src/fixtures.ts
+.PHONY: seed
+seed: build-client build-scribe-data
+	@echo "Generating supabase/seed.sql..."
+	cd supabase/preview-seed && npm run generate
+
+# Build scribe-data (needed by preview-seed)
+.PHONY: build-scribe-data
+build-scribe-data: build-client
+	cd apps/scribe/scribe-data && npm run build
+
 # End-to-end tests: scribe-react in headless Chromium against a throwaway local
 # Supabase stack (Docker). scribe-e2e is deliberately NOT an npm workspace: it
 # pulls in the Supabase CLI and Deno (~360MB), which nothing else needs.
@@ -153,9 +170,13 @@ help:
 	@echo "  test-client       - Run tributary-client tests"
 	@echo "  test-client-encrypted - Run tributary-client tests with encrypted storage"
 	@echo "  test-cli-scripts  - Run cli-tests scripts"
+	@echo "  test-preview-seed - Test migrations + generated seed.sql"
 	@echo "  e2e               - Run scribe end-to-end tests (starts and stops a local stack)"
 	@echo "  e2e-up / e2e-down - Start / stop the e2e stack (Supabase in Docker + the app)"
 	@echo "  e2e-run           - Run the e2e tests against a stack started with e2e-up"
+	@echo ""
+	@echo "Database:"
+	@echo "  seed              - Regenerate supabase/seed.sql from fixtures"
 	@echo ""
 	@echo "Building:"
 	@echo "  build-cli         - Build tributary-cli"

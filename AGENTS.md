@@ -9,7 +9,10 @@ See README.md for architecture details.
 
 ## Layout
 
-- **supabase/** — database migrations and Deno edge functions
+- **supabase/** — database migrations, Deno edge functions and project config
+  (`config.jsonc`). Deployed from git; see docs/gitops.md
+  - **supabase/preview-seed/** — generates `supabase/seed.sql` (never edit it by
+    hand; change `src/fixtures.ts` and run `make seed`)
 - **tributary-client/** — TypeScript library wrapping PGLite with persistence
 - **tributary-cli/** — TypeScript CLI for debugging and testing
 - **apps/scribe/** — markdown document editor app (scribe-data, scribe-cli, scribe-react)
@@ -35,6 +38,7 @@ Run `make test` to run all tests. Components can be tested individually:
 
 - `make test-client` — tributary-client (vitest)
 - `make test-cli-scripts` — cli-tests (bash scripts)
+- `make test-preview-seed` — migrations + seed.sql applied to PGlite and verified
 - `make e2e` — scribe end-to-end tests (see below)
 
 ### End-to-end tests

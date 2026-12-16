@@ -1,6 +1,7 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { serverEnvDefines } from './serverEnv'
 
 // React is loaded from esm.sh via import map (see index.html) so that
 // dynamically-loaded plugins share the exact same React instance as the host.
@@ -10,7 +11,7 @@ const REACT_ESM = 'https://esm.sh/react@18.3.1'
 const REACT_EXTERNALS = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     VitePWA({
@@ -55,6 +56,9 @@ export default defineConfig({
   define: {
     // This is needed for test environment to work properly
     'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'development'),
+    // Which Supabase project to talk to: explicit VITE_* values or, on Vercel preview
+    // builds, the preview branch from the Supabase integration (see serverEnv.ts).
+    ...serverEnvDefines({ ...process.env, ...loadEnv(mode, process.cwd(), '') }),
   },
   resolve: {
     alias: {
@@ -103,4 +107,4 @@ export default defineConfig({
       }],
     },
   }
-})
+}))
