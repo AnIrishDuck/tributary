@@ -22,7 +22,7 @@ The design has three parts:
    connection, keys, account settings) is owned by one scope keyed by the
    account. When the account the tab sees no longer matches, the scope is
    discarded by reloading the page. This alone fixes the cross-account
-   exposure, and it applies to `main` too.
+   exposure.
 2. **Runtime: generations.** Each database name has a generation number stored
    outside the database. Ending a session bumps it. A node from an older
    generation shuts down, and can never open the database again, whether or
@@ -134,8 +134,8 @@ above are all a field somebody did not reset, and a reload cannot miss one. It
 costs nothing the user notices: every one of these transitions ends on the
 login screen or a loading screen anyway. `clearAccount` already reloads.
 
-This part is independent of worker mode and should also be applied to `main`
-if the worker PR is not about to merge.
+This part is independent of worker mode, but it ships with the Scribe worker
+PR; `main` does not get a separate fix.
 
 ### Part 2: generations and shutdown (runtime)
 
@@ -212,13 +212,16 @@ variants. Then one `destroy()` clears the account, and a variant change is one
 
 | Operation | Steps in the acting tab | Other tabs |
 | --- | --- | --- |
-| Sign out | `shutdownAll()`; remove root seed; Supabase sign-out; reload | Node shuts down, tab reloads to the login screen |
-| Clear | `destroy()`; if it reports failure, say so and stop; remove root seed; Supabase sign-out; reload | Same |
+| Sign out | `shutdownAll()`; remove root seed; Supabase sign-out (`scope: 'local'`); reload | Node shuts down, tab reloads to the login screen |
+| Clear | `destroy()`; if it reports failure, say so and stop; remove root seed; Supabase sign-out (`scope: 'local'`); reload | Same |
 | Toggle encrypted storage | Set account config; `destroy()`; reload | Same; reload finds the session still valid and opens the new variant |
 | Signed out elsewhere, session expired, token refresh fails for good | Identity change: `shutdownAll()`, reload | Same |
 | Another user signs in | Cannot happen with a connection open: the tab reloaded when the previous session ended | |
 
-Sign-out keeps the local database, as now. Clear deletes it. Stream writes are
+Every Supabase sign-out Scribe makes passes `scope: 'local'`, so it ends the
+session on this device only. The default, `global`, ends it on every device.
+
+Sign-out keeps the local database, as now, including an unencrypted one. Clear deletes it. Stream writes are
 sent to the server inside the same transaction as the local write, so the
 database holds nothing unsynced, and clearing loses only local-only state.
 
@@ -285,22 +288,18 @@ interrupted clear is lost.
 **`navigator.locks` with `steal`.** Takes the lock but does not close the
 previous holder's database.
 
-## Open decisions
+## Decisions
 
-1. **Reload on every session end** (recommended) versus remounting a keyed
-   React subtree. Remounting avoids a page load but relies on every piece of
-   session state living under the key, which is the property that failed.
-2. **Protocol**: fold this into the Scribe worker PR, or land it in the
-   runtime first and rebase the Scribe PR on it (recommended, since it changes
-   the frozen core and deserves its own review).
-3. **Supabase sign-out scope.** `auth.signOut()` defaults to `global`, which
-   ends the user's sessions on every device. The CLI uses `local`. If "Sign
-   out" is meant to be this device only, Scribe should pass `local`.
-4. **Should sign-out delete an unencrypted local database?** Today it is kept
-   in plaintext for the next sign-in, and "Clear" is the way to remove it.
-   This plan keeps that.
-5. **Part 1 on `main` now**, as a separate fix, given the exposure exists
-   there.
+1. **Every session end reloads the page.** Not a keyed React remount, which
+   relies on every piece of session state living under the key: the property
+   that failed.
+2. **The runtime change is its own PR, ahead of the Scribe worker PR**, which
+   is then rebased on it. It changes the frozen core and gets its own review.
+3. **No separate fix for `main`.** The cross-account exposure exists there,
+   and is fixed when the Scribe worker PR merges with Part 1 in it.
+4. **Sign-out is this device only**: `scope: 'local'`.
+5. **Sign-out keeps an unencrypted local database.** "Clear" is how it is
+   removed.
 
 ## To verify during implementation
 
@@ -315,8 +314,7 @@ previous holder's database.
 
 ## Order of work
 
-1. Part 1 in Scribe (independent; decide whether it also goes to `main`).
-2. Runtime: control record, generations, `shutdownAll`, with fakes and tests.
-3. Runtime: `destroy`.
-4. Scribe: single name per account, `destroy` option, the operations table,
-   e2e tests.
+1. Runtime PR: control record, generations, `shutdownAll`, `destroy`, with
+   fakes and tests.
+2. Scribe worker PR, rebased on it: Part 1, single name per account, the
+   `destroy` option, the operations table, local sign-out scope, e2e tests.
