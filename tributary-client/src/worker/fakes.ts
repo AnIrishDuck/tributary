@@ -6,7 +6,7 @@
  */
 import { RemoteTributary, connectTributaryWorker } from './remote.js';
 import { serveTributaryWorker, type ServeOptions, type WorkerInit, type WorkerResources } from './serve.js';
-import type { ChannelLike, LockManagerLike, PortLike } from './protocol.js';
+import { busChannelName, type ChannelLike, type LockManagerLike, type PortLike } from './protocol.js';
 
 type Listener = (ev: { data: any }) => void;
 
@@ -122,11 +122,28 @@ export class FakeWorkerEnvironment {
     }
   }
 
+  private channel(name: string): Channel {
+    let peers = this.channels.get(name);
+    if (!peers) this.channels.set(name, (peers = new Set()));
+    return new Channel(peers);
+  }
+
+  /**
+   * Join the bus the nodes of database `dbName` talk on, as a bare peer: read
+   * what they say to each other, or say something no real node would.
+   */
+  openBus(dbName: string): ChannelLike {
+    return this.channel(busChannelName(dbName));
+  }
+
   /** Open a new tab on the database `init.name`, running `create` in its worker. */
   spawn<Config>(
     init: WorkerInit<Config>,
     create: (init: WorkerInit<Config>) => Promise<WorkerResources> | WorkerResources,
-    options: ServeOptions<Config> = {},
+    options: ServeOptions<Config> & {
+      /** Pretend this tab runs a build with another protocol version. */
+      protocolVersion?: number;
+    } = {},
   ): FakeTab {
     const owner = `tab-${this.nextTab++}`;
     const tabSide = new Endpoint();
@@ -139,10 +156,9 @@ export class FakeWorkerEnvironment {
       port: workerSide,
       locks: this.lockManager(owner),
       nodeId: owner,
+      protocolVersion: options.protocolVersion,
       createChannel: (name) => {
-        let peers = this.channels.get(name);
-        if (!peers) this.channels.set(name, (peers = new Set()));
-        const channel = new Channel(peers);
+        const channel = this.channel(name);
         opened.push(channel);
         return channel;
       },

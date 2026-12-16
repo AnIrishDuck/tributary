@@ -17,8 +17,8 @@ import { TributaryLocal } from '../tributaryLocal.js';
 import type { TributaryStream, SyncStatus } from '../tributaryStream.js';
 import type { TributaryConnection } from './connection.js';
 import {
-  AUTH_REFRESH_EVENT, LeaderChangedError, isReservedEvent, toWireError,
-  type StreamDescriptor, type SyncAttachState, type WireSyncStatus,
+  AUTH_REFRESH_EVENT, DatabaseAheadError, LeaderChangedError, PROTOCOL_VERSION, isBehind, isReservedEvent, toWireError,
+  type StreamDescriptor, type SyncAttachState, type Versions, type WireSyncStatus,
 } from './protocol.js';
 import { SyncScheduler, type SyncTuning } from './sync.js';
 
@@ -27,6 +27,8 @@ export interface HostOptions {
   server: Server;
   /** Delivers an event to all tabs. */
   emit: (name: string, payload: unknown, sticky: boolean, seq: number) => void;
+  /** This build's versions. Defaults to the current protocol and app version 0. */
+  versions?: Versions;
   /** Pacing of background sync. */
   sync?: SyncTuning;
   /** How long to wait for a client to answer `auth.refreshNeeded`. Default 15 000 ms. */
@@ -37,6 +39,38 @@ export interface HostOptions {
 interface TokenServer {
   setWriteAuthToken(token: string | undefined): void;
   setAuthTokenRefresher?(refresher: () => Promise<string | undefined>): void;
+}
+
+/**
+ * The version mark: the highest versions that have ever opened this database.
+ * Its location and columns are part of the frozen core (see protocol.ts).
+ */
+const MARK_TABLE = 'tributary_worker.version_mark';
+
+/** Read the mark without changing anything. Null for a database no host has opened. */
+export async function readVersionMark(db: PGliteInterface): Promise<Versions | null> {
+  const exists = await db.query<{ t: string | null }>(`SELECT to_regclass('${MARK_TABLE}')::text AS t`);
+  if (!exists.rows[0]?.t) return null;
+  const mark = await db.query<Versions>(`SELECT protocol, app FROM ${MARK_TABLE}`);
+  return mark.rows[0] ? { protocol: Number(mark.rows[0].protocol), app: Number(mark.rows[0].app) } : null;
+}
+
+async function raiseVersionMark(db: PGliteInterface, versions: Versions): Promise<void> {
+  await db.exec(`
+    CREATE SCHEMA IF NOT EXISTS tributary_worker;
+    CREATE TABLE IF NOT EXISTS ${MARK_TABLE} (
+      only_row BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (only_row),
+      protocol INTEGER NOT NULL,
+      app INTEGER NOT NULL
+    );
+  `);
+  await db.query(
+    `INSERT INTO ${MARK_TABLE} (protocol, app) VALUES ($1, $2)
+     ON CONFLICT (only_row) DO UPDATE SET
+       protocol = GREATEST(${MARK_TABLE}.protocol, EXCLUDED.protocol),
+       app = GREATEST(${MARK_TABLE}.app, EXCLUDED.app)`,
+    [versions.protocol, versions.app],
+  );
 }
 
 function tokenServer(server: Server): TokenServer | null {
@@ -137,7 +171,24 @@ export class TributaryHost {
     this.registerCore();
   }
 
+  /**
+   * Open the database for serving.
+   *
+   * Before anything else touches it, the database's version mark is compared
+   * with this build. If newer code has opened the database, this build may
+   * not understand what it now holds: the database is closed again untouched
+   * and DatabaseAheadError is thrown. Otherwise the mark is raised to this
+   * build's versions. This check needs no messages, so it holds even when no
+   * newer tab is alive to object.
+   */
   static async create(options: HostOptions): Promise<TributaryHost> {
+    const versions = options.versions ?? { protocol: PROTOCOL_VERSION, app: 0 };
+    const mark = await readVersionMark(options.db);
+    if (mark && isBehind(versions, mark)) {
+      await options.db.close();
+      throw new DatabaseAheadError(mark);
+    }
+    await raiseVersionMark(options.db, versions);
     return new TributaryHost(options);
   }
 
