@@ -522,7 +522,11 @@ function App() {
           // connection remembers the token and hands it to whichever tab's
           // worker owns the database, including after that changes.
           const pushToken = (token: string | undefined) => {
+            // Signing out closes the worker and also fires an auth change;
+            // there is nobody left to tell.
+            if (newRemote.isClosed) return
             newRemote.setAuthToken(token).catch((err) => {
+              if (newRemote.isClosed) return
               console.error('Failed to pass auth token to worker:', err)
             })
           }

@@ -222,6 +222,38 @@ describe('worker mode', () => {
       expect((await stream.local().query('SELECT name FROM local_migrations')).rows).toEqual([{ name: '001_cache' }]);
     });
 
+    it('applies a local migration once when a tab and a companion both run it', async () => {
+      const key = newKey();
+      let ran = 0;
+      const migrations: Migration[] = [{
+        name: '001_cache',
+        up: async (db) => {
+          ran++;
+          await db.exec('CREATE TABLE cache (k text)');
+        },
+        down: async (db) => { await db.exec('DROP TABLE cache'); },
+      }];
+      let companionDone: Promise<void> = Promise.resolve();
+      let start!: () => void;
+      const { openTab } = origin(new FakeServer(), {
+        companion: async ({ client }) => {
+          const stream = await client.addWriteKey('app', key.privateKey);
+          start = () => { companionDone = migrate(stream.local(), migrations); };
+        },
+      });
+      const a = openTab();
+      const b = openTab();
+      const localA = (await a.remote.client.get('app', key.id))!.local();
+      const localB = (await b.remote.client.get('app', key.id))!.local();
+
+      // The leader's companion, the leader's tab and a follower tab, all at once.
+      start();
+      await Promise.all([companionDone, migrate(localA, migrations), migrate(localB, migrations)]);
+
+      expect(ran).toBe(1);
+      expect((await localA.query('SELECT name FROM local_migrations')).rows).toEqual([{ name: '001_cache' }]);
+    });
+
     it('stores and retrieves blobs', async () => {
       const { remote } = origin().openTab();
       const stream = await remote.client.addWriteKey('app', newKey().privateKey);
@@ -235,7 +267,9 @@ describe('worker mode', () => {
     it('closes cleanly', async () => {
       const { remote } = origin().openTab();
       await remote.client.list();
+      expect(remote.isClosed).toBe(false);
       await remote.close();
+      expect(remote.isClosed).toBe(true);
       await expect(remote.client.list()).rejects.toThrow('closed');
     });
   });
@@ -628,25 +662,52 @@ describe('worker mode', () => {
       await waitFor(() => status.streams[key.id].currentIndex === 3, 'the new write');
     });
 
-    it('syncs the focused stream ahead of the others', async () => {
+    it('syncs the focused stream ahead of the others, then the others', async () => {
       const server = new FakeServer();
       const big = await seedStream(server, 60);
       const wanted = await seedStream(server, 60);
       const { remote } = origin(server).openTab();
       await remote.client.addWriteKey('app', big.key.privateKey);
       await remote.client.addWriteKey('app', wanted.key.privateKey);
-      const order: string[] = [];
-      remote.on<SyncProgress>(SYNC_PROGRESS_EVENT, (p) => order.push(p.streamId));
+      const progress: SyncProgress[] = [];
+      remote.on<SyncProgress>(SYNC_PROGRESS_EVENT, (p) => progress.push(p));
       let status: SyncState = { streams: {} };
       remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
 
+      // Focused before the host's first pass, as an app opened on a deep link does.
       await remote.sync.attach({ appId: 'app', focus: wanted.key.id });
-      await waitFor(() => !!status.streams[wanted.key.id]?.complete, 'focused stream');
-      expect(order.every((id) => id === wanted.key.id)).toBe(true);
-
-      // With the focus gone the rest get their turn.
-      await remote.sync.attach({ appId: 'app', focus: null });
       await waitFor(() => !!status.streams[big.key.id]?.complete, 'the other stream');
+
+      const caughtUp = progress.findIndex((p) => p.streamId === wanted.key.id && p.complete);
+      expect(caughtUp).toBeGreaterThan(0);
+      expect(progress.slice(0, caughtUp).every((p) => p.streamId === wanted.key.id)).toBe(true);
+    });
+
+    it('goes idle when focused from the start, and keeps the focused stream freshest', async () => {
+      const server = new CountingServer();
+      const focused = await seedStream(server, 2);
+      const other = await seedStream(server, 2);
+      const idleDelay = 150;
+      const { remote } = origin(server, { sync: { ...FAST, idleDelay } }).openTab();
+      await remote.client.addWriteKey('app', focused.key.privateKey);
+      await remote.client.addWriteKey('app', other.key.privateKey);
+      let status: SyncState = { streams: {} };
+      remote.on<SyncState>(SYNC_STATUS_EVENT, (s) => (status = s));
+
+      await remote.sync.attach({ appId: 'app', focus: focused.key.id });
+      await waitFor(() => !!status.streams[focused.key.id]?.complete && !!status.streams[other.key.id]?.complete,
+        'both streams');
+
+      // Everything is complete: polling drops to the idle rate (two requests
+      // per idle pass — the focused stream and one other), not one per activeDelay.
+      await new Promise((r) => setTimeout(r, 50));
+      const before = server.polls;
+      await new Promise((r) => setTimeout(r, idleDelay * 3));
+      expect(server.polls - before).toBeLessThanOrEqual(8);
+
+      // A write to the focused stream is picked up on the next idle pass.
+      await focused.stream.exec('INSERT INTO note VALUES (100)');
+      await waitFor(() => status.streams[focused.key.id].currentIndex === 4, 'the focused write');
     });
 
     it('stops when the last client detaches or disappears', async () => {

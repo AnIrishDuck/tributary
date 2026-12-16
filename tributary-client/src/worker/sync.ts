@@ -161,17 +161,24 @@ export class SyncScheduler {
       for (const id of Object.keys(this.streams)) {
         if (!ids.includes(id)) delete this.streams[id];
       }
-      const focus = this.focus();
-      let target: string | null = null;
-      if (focus && ids.includes(focus)) {
-        target = focus;
-      } else if (ids.length > 0) {
-        const index = this.roundRobin % ids.length;
-        target = ids[index];
-        this.roundRobin = (index + 1) % ids.length;
-      }
       const appId = this.appId();
-      if (target && appId) await this.syncStream(appId, target);
+      if (appId && ids.length > 0) {
+        // The focused stream goes first and is checked on every pass. The rest
+        // take turns, one per pass, once the focused stream has caught up —
+        // focus is a priority, not an exclusion, or the others would never be
+        // visited and the scheduler could never go idle.
+        const focus = this.focus();
+        const focused = focus && ids.includes(focus) ? focus : null;
+        if (focused) await this.syncStream(appId, focused);
+        if (!focused || this.streams[focused]?.complete) {
+          const others = ids.filter((id) => id !== focused);
+          if (others.length > 0) {
+            const index = this.roundRobin % others.length;
+            this.roundRobin = (index + 1) % others.length;
+            if (!this.closed && this.started) await this.syncStream(appId, others[index]);
+          }
+        }
+      }
       this.hasRunOnce = true;
 
       // Streams not visited yet count as behind, so start-up covers them quickly.
