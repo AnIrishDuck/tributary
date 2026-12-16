@@ -1,10 +1,9 @@
-// Worker mode: the worker is started at sign-in and stopped at sign-out, and
-// each account has its own database. These tests cover that lifecycle.
+// The local database is opened at sign-in and closed at sign-out, and each
+// account has its own. These tests cover that lifecycle.
 import { randomUUID } from 'node:crypto'
-import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, signOut, goHome, openLibrary, libraryUrlOf, stack, MIGRATION_RACE, AUTH_PUSH_AFTER_CLOSE } from './helpers'
+import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, signOut, goHome, openLibrary, libraryUrlOf, stack } from './helpers'
 
-test('data is still there after signing out and in again on the same device', async ({ newDevice, allowProblem }) => {
-  allowProblem(AUTH_PUSH_AFTER_CLOSE)
+test('data is still there after signing out and in again on the same device', async ({ newDevice }) => {
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)
@@ -18,13 +17,12 @@ test('data is still there after signing out and in again on the same device', as
   await openLibrary(page, 'Kept')
   await page.getByRole('heading', { name: 'Kept Note', level: 3 }).click()
   await expect(page.getByText('Still here after signing in again.')).toBeVisible()
-  // The worker was restarted by the new sign-in; writing must work again.
+  // The database was reopened by the new sign-in; writing must work again.
   await editNote(page, 'Still here after signing in again.', '# Kept Note\n\nEdited in the second session.')
   await expect(page.getByText('Edited in the second session.')).toBeVisible()
 })
 
-test('signing out and in three times in a row keeps working', async ({ newDevice, allowProblem }) => {
-  allowProblem(AUTH_PUSH_AFTER_CLOSE)
+test('signing out and in three times in a row keeps working', async ({ newDevice }) => {
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)
@@ -43,8 +41,6 @@ test('signing out and in three times in a row keeps working', async ({ newDevice
 })
 
 test('a second account on the same device sees none of the first account\'s data', async ({ newDevice, allowProblem }) => {
-  allowProblem(AUTH_PUSH_AFTER_CLOSE)
-  allowProblem(MIGRATION_RACE)
   // Bob opening the URL of a library he has no key for.
   allowProblem(/Error loading content: Error: Failed to get library/)
   const alice = await createUser()
@@ -65,15 +61,13 @@ test('a second account on the same device sees none of the first account\'s data
   await expect(page.getByRole('heading', { name: 'No libraries yet' })).toBeVisible()
   await expect(page.getByText('Alice Only')).toHaveCount(0)
 
-  // Even with the exact URL of Alice's note, Bob's worker has nothing to show.
+  // Even with the exact URL of Alice's note, Bob's database has nothing to show.
   await page.goto(aliceNoteUrl)
   await page.waitForTimeout(5_000)
   await expect(page.getByText(secret)).toHaveCount(0)
 })
 
-test('"Clear" wipes the local database; signing in again restores everything from the server', async ({ newDevice, allowProblem }) => {
-  allowProblem(AUTH_PUSH_AFTER_CLOSE)
-  allowProblem(MIGRATION_RACE)
+test('"Clear" wipes the local database; signing in again restores everything from the server', async ({ newDevice }) => {
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)

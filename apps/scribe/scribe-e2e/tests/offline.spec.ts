@@ -1,4 +1,4 @@
-// Worker mode: the local database lives in the worker, so reading must keep
+// Reading comes from the local database, so it must keep
 // working when the server is unreachable, and sync must recover afterwards.
 import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, openLibrary, navigate, libraryUrlOf } from './helpers'
 

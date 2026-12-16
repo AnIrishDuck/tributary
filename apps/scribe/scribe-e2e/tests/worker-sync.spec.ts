@@ -1,6 +1,6 @@
 // Worker mode: background sync runs in the leader's worker. These tests cover
 // what the user sees of it, and how hard it hits the server.
-import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, openLibrary, countStreamRequests, navigate, libraryUrlOf, MIGRATION_RACE } from './helpers'
+import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, openLibrary, countStreamRequests, navigate, libraryUrlOf } from './helpers'
 
 // Once everything is synced the host should poll every 15s (idleDelay). Allow
 // generous slack; a tight loop makes hundreds of requests in this window.
@@ -27,8 +27,7 @@ test('an idle open library does not hammer the server', async ({ newDevice }) =>
   expect(await countStreamRequests(page, IDLE_WINDOW_MS)).toBeLessThanOrEqual(IDLE_MAX_REQUESTS)
 })
 
-test('an idle second device, signed in and inside a library, does not hammer the server', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('an idle second device, signed in and inside a library, does not hammer the server', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -63,8 +62,7 @@ test('a hidden tab slows background sync right down', async ({ newDevice }) => {
   expect(await countStreamRequests(page, 12_000)).toBeLessThanOrEqual(2)
 })
 
-test('a tab that becomes visible again catches up straight away instead of waiting out the hidden delay', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('a tab that becomes visible again catches up straight away instead of waiting out the hidden delay', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -89,8 +87,7 @@ test('a tab that becomes visible again catches up straight away instead of waiti
   await expect(b.getByRole('heading', { name: 'While You Were Away', level: 4 })).toBeVisible({ timeout: 10_000 })
 })
 
-test('a library created on one device appears on another that is already open, without a reload', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('a library created on one device appears on another that is already open, without a reload', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -103,8 +100,7 @@ test('a library created on one device appears on another that is already open, w
   await expect(b.getByRole('heading', { name: 'Made On A', level: 4 })).toBeVisible({ timeout: 90_000 })
 })
 
-test('a note added on one device appears in the open note list of another, without a reload', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('a note added on one device appears in the open note list of another, without a reload', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -122,8 +118,7 @@ test('a note added on one device appears in the open note list of another, witho
   await expect(b.getByText('Second Arrival').first()).toBeVisible({ timeout: 90_000 })
 })
 
-test('an edit made on one device shows on another that has the note open, without a reload', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('an edit made on one device shows on another that has the note open, without a reload', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -143,8 +138,7 @@ test('an edit made on one device shows on another that has the note open, withou
   await expect(b.getByText('After.')).toBeVisible({ timeout: 90_000 })
 })
 
-test('several notes and edits (more than one sync batch) all reach a second device', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('several notes and edits (more than one sync batch) all reach a second device', async ({ newDevice }) => {
   test.setTimeout(240_000)
   const user = await createUser()
   const a = await newDevice('device A')

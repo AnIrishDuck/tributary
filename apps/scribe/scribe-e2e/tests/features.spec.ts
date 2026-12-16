@@ -1,7 +1,6 @@
-// Features whose work moved into the worker: indexing and search (the sync
-// companion), blobs (images cross the worker boundary as bytes), collections
-// and note links.
-import { test, expect, createUser, onboard, login, createLibrary, addNote, openLibrary, navigate, libraryUrlOf, MIGRATION_RACE } from './helpers'
+// Search indexing, image blobs, collections and multiple libraries, each
+// checked on the device that wrote the data and on a second device.
+import { test, expect, createUser, onboard, login, createLibrary, addNote, openLibrary, navigate, libraryUrlOf } from './helpers'
 import type { Page } from '@playwright/test'
 
 // A 1x1 red PNG.
@@ -28,8 +27,7 @@ test('search finds a note by a word in its body, on the device that wrote it', a
   await expect(page.getByRole('heading', { name: 'Plants', level: 3 })).toHaveCount(0)
 })
 
-test('search finds a note on a second device, where the worker indexed it after sync', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('search finds a note on a second device, which indexed it after sync', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -48,8 +46,7 @@ test('search finds a note on a second device, where the worker indexed it after 
   await expect(b.getByRole('heading', { name: 'Plants', level: 3 })).toHaveCount(0)
 })
 
-test('an image uploaded on one device displays on another', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('an image uploaded on one device displays on another', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -71,8 +68,7 @@ test('an image uploaded on one device displays on another', async ({ newDevice, 
   await expect(async () => expect(await decoded(b)).toBe(1)).toPass({ timeout: 60_000 })
 })
 
-test('a collection and a note inside it sync to a second device', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('a collection and a note inside it sync to a second device', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)
@@ -93,8 +89,7 @@ test('a collection and a note inside it sync to a second device', async ({ newDe
   await expect(b.getByText('Boil water.')).toBeVisible()
 })
 
-test('two libraries both sync to a second device, each with its own notes', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('two libraries both sync to a second device, each with its own notes', async ({ newDevice }) => {
   const user = await createUser()
   const a = await newDevice('device A')
   await onboard(a, user)

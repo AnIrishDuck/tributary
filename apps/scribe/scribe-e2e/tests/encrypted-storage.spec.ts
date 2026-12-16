@@ -1,7 +1,7 @@
-// Worker mode with encrypted local storage: the at-rest key is handed to the
-// worker, which opens the database through EncryptedIdbFs.
+// Encrypted local storage: with the account setting on, the local database
+// is opened through EncryptedIdbFs and the password is needed on every load.
 import { randomUUID } from 'node:crypto'
-import { test, expect, createUser, onboard, createLibrary, addNote, editNote, goHome, MIGRATION_RACE, type TestUser } from './helpers'
+import { test, expect, createUser, onboard, createLibrary, addNote, editNote, goHome, type TestUser } from './helpers'
 import type { Page } from '@playwright/test'
 
 /** Turns on "Encrypted storage" on the account page; the app reloads and asks for the password. */
@@ -57,9 +57,7 @@ async function dumpIndexedDb(page: Page): Promise<{ names: string[]; text: strin
   })
 }
 
-test('with encrypted storage on, notes work, survive a reload and need the password again', async ({ newDevice, allowProblem }) => {
-  // Switching storage mode starts a fresh local database for an existing account.
-  allowProblem(MIGRATION_RACE)
+test('with encrypted storage on, notes work, survive a reload and need the password again', async ({ newDevice }) => {
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)
@@ -77,17 +75,15 @@ test('with encrypted storage on, notes work, survive a reload and need the passw
   await expect(page.getByText('Edited after unlocking.')).toBeVisible()
 })
 
-// KNOWN BUG, expected to fail; not specific to worker mode (it fails the same
-// way on main). After a reload and unlock, a Postgres relation file holding
+// KNOWN BUG, expected to fail. After a reload and unlock, a Postgres relation file holding
 // the note's text is stored unencrypted in the "-encrypted" database. Likely
 // cause: createEncryptedIdbfs().storeRemoteEntry only encrypts contents that
 // are `instanceof Uint8Array`, and MEMFS keeps a file written in one go from
 // the WASM heap as an Int8Array, which then goes to IndexedDB as it is.
-// When this starts passing, Playwright reports it: remove test.fail().
-test('with encrypted storage on, nothing readable is written to IndexedDB', async ({ newDevice, allowProblem }) => {
+// #254 has a fix. When this starts passing, Playwright reports it: remove
+// test.fail().
+test('with encrypted storage on, nothing readable is written to IndexedDB', async ({ newDevice }) => {
   test.fail()
-  // Switching storage mode starts a fresh local database for an existing account.
-  allowProblem(MIGRATION_RACE)
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)
@@ -98,7 +94,7 @@ test('with encrypted storage on, nothing readable is written to IndexedDB', asyn
   await createLibrary(page, libraryName)
   await addNote(page, `# Vault Note\n\n${secret}`)
   await expect(page.getByText(secret)).toBeVisible()
-  // Reload so the worker has flushed and closed the database at least once.
+  // The plaintext only shows up once the database has been reopened.
   await page.reload()
   await unlock(page, user)
   await expect(page.getByText(secret)).toBeVisible({ timeout: 60_000 })

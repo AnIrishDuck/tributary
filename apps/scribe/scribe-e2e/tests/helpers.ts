@@ -192,15 +192,10 @@ export async function editNote(page: Page, currentText: string, markdown: string
 }
 
 // ---------------------------------------------------------------------------
-// Worker-mode helpers
+// More actions and server-side checks
 // ---------------------------------------------------------------------------
 
-/**
- * Opens the app in another tab of the same device (same browser context, so
- * the same IndexedDB). In worker mode every tab starts a Tributary worker and
- * the tabs elect one leader that owns the database; the first tab opened is
- * the leader until it closes.
- */
+/** Opens the app in another tab of the same device (same browser context, so the same IndexedDB). */
 export async function openTab(existing: Page, url: string = stack().appUrl): Promise<Page> {
   const page = await existing.context().newPage()
   await page.goto(url)
@@ -228,7 +223,7 @@ export async function signOut(page: Page): Promise<void> {
 
 /**
  * Counts the requests a device makes to the stream edge function during
- * `ms` milliseconds. Requests made by the Tributary worker are included.
+ * `ms` milliseconds.
  */
 export async function countStreamRequests(page: Page, ms: number): Promise<number> {
   let count = 0
@@ -260,20 +255,3 @@ export async function navigate(page: Page, url: string): Promise<void> {
 export function libraryUrlOf(page: Page): string {
   return page.url().replace(/(#\/(?:pk|n)\/[^/]+\/).*$/, '$1')
 }
-
-/**
- * KNOWN BUG (worker mode): when a device signs in to an account that already
- * has data, the home page and the worker's sync companion both run
- * localMigrations() on the home library at the same time. migrate() is
- * check-then-insert, so the loser fails with a duplicate key and the home
- * page logs "Failed to fetch home data". worker-known-bugs.spec.ts tracks it;
- * tests about something else that sign in on a second device allow it.
- */
-export const MIGRATION_RACE = /Failed to fetch home data: error: duplicate key value violates unique constraint "local_migrations_pkey"/
-
-/**
- * KNOWN BUG (worker mode): signing out closes the worker connection, and the
- * auth listener then tries to hand the now-empty token to it. Tracked in
- * worker-known-bugs.spec.ts; tests about something else that sign out allow it.
- */
-export const AUTH_PUSH_AFTER_CLOSE = /Failed to pass auth token to worker: Error: Tributary worker connection is closed/

@@ -1,7 +1,7 @@
 // Worker mode: several tabs of one device share a single database, owned by
 // the leader tab's worker. These tests cover what that makes possible and
 // what happens when the leader goes away.
-import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, openTab, openLibrary, serverBlobCount, navigate, libraryUrlOf, signOut, MIGRATION_RACE, AUTH_PUSH_AFTER_CLOSE } from './helpers'
+import { test, expect, createUser, onboard, login, createLibrary, addNote, editNote, openTab, openLibrary, serverBlobCount, navigate, libraryUrlOf, signOut } from './helpers'
 
 test('a second tab on the same device shows the first tab\'s data', async ({ newDevice }) => {
   const user = await createUser()
@@ -57,8 +57,7 @@ test('an edit in one tab shows in another tab of the same device', async ({ newD
   await expect(tab1.getByText(/version: \w+ \(2\/2\)/)).toBeVisible()
 })
 
-test('when the leader tab closes, a follower takes over: reads, writes and uploads keep working', async ({ newDevice, allowProblem }) => {
-  allowProblem(MIGRATION_RACE)
+test('when the leader tab closes, a follower takes over: reads, writes and uploads keep working', async ({ newDevice }) => {
   const user = await createUser()
   const leader = await newDevice('device A')
   await onboard(leader, user)
@@ -144,8 +143,7 @@ test('reloading the leader tab hands the database to the other tab and back with
   await expect(tab1.getByText('Edited after three reloads.')).toBeVisible({ timeout: 60_000 })
 })
 
-test('signing out in one tab does not leave another tab showing a broken page', async ({ newDevice, allowProblem }) => {
-  allowProblem(AUTH_PUSH_AFTER_CLOSE)
+test('signing out in one tab does not leave another tab showing a broken page', async ({ newDevice }) => {
   const user = await createUser()
   const tab1 = await newDevice()
   await onboard(tab1, user)
