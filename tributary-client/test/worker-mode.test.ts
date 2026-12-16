@@ -1,13 +1,17 @@
 // Worker mode: the full tab → node → leader → host path, using real PGlite and
 // FakeServer with in-memory stand-ins for ports, BroadcastChannel and Web Locks.
 import { describe, it, expect, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import nacl from 'tweetnacl';
 import * as base64url from 'urlsafe-base64';
 import {
-  AUTH_REFRESH_EVENT, FakeServer, FakeWorkerEnvironment, LeaderChangedError, SYNC_PROGRESS_EVENT, SYNC_STATUS_EVENT,
-  SyncRequiredError, TributaryClient, migrate,
-  type FakeTab, type Migration, type ServeOptions, type SyncProgress, type SyncState, type SyncTuning,
+  AUTH_REFRESH_EVENT, DatabaseAheadError, FakeServer, FakeWorkerEnvironment, LeaderChangedError, PROTOCOL_VERSION,
+  SYNC_PROGRESS_EVENT, SYNC_STATUS_EVENT, SyncRequiredError, TributaryClient, TributaryHost, UpgradeRequiredError,
+  migrate, readVersionMark, serveTributaryWorker,
+  type BusMessage, type FakeTab, type Versions, type Migration, type ServeOptions, type SyncProgress, type SyncState, type SyncTuning,
   type TributaryConnection, type WorkerResources,
 } from '../src/index';
 
@@ -976,6 +980,467 @@ describe('worker mode', () => {
         console.error = original;
       }
       expect(String(errors[0]?.[1])).toContain('app bug');
+    });
+  });
+  describe('events from a previous leader', () => {
+    it('cannot make a tab discard the new leader\'s events', async () => {
+      const env = new FakeWorkerEnvironment();
+      const openTab = () => {
+        const tab = env.spawn({ name: 'db', config: null }, () => ({ db: new PGlite(), server: new FakeServer(), sync: FAST }));
+        tabs.push(tab);
+        return tab;
+      };
+      const a = openTab();
+      const b = openTab();
+      const c = openTab();
+      const seen: unknown[] = [];
+      c.remote.on('x', (p) => seen.push(p));
+      for (let i = 1; i <= 3; i++) await a.remote.publish('x', `old ${i}`, { sticky: true });
+      await waitFor(() => seen.length === 3, 'events from the first leader');
+
+      a.kill();
+      await waitFor(() => c.remote.leader?.id === 'tab-2', 'tab c to follow the new leader');
+
+      // A straggler from the dead leader, delivered after the hand-over, with a
+      // sequence number far ahead of anything the new leader will use soon.
+      env.openBus('db').postMessage({
+        k: 'event', v: PROTOCOL_VERSION, from: 'tab-1', name: 'x', payload: 'stale', sticky: true, seq: 99,
+      } satisfies BusMessage);
+      await new Promise((r) => setTimeout(r, 20));
+
+      await b.remote.publish('x', 'fresh', { sticky: true });
+      await waitFor(() => seen[seen.length - 1] === 'fresh', 'the new leader\'s event');
+      expect(seen).not.toContain('stale');
+    });
+  });
+
+  describe('version compatibility', () => {
+    const waitLong = async (check: () => boolean, what: string) => {
+      for (let i = 0; i < 3000; i++) {
+        if (check()) return;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      throw new Error(`timed out waiting for ${what}`);
+    };
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    let dirs: string[] = [];
+    let versioned: FakeTab[] = [];
+
+    afterEach(async () => {
+      // On-disk databases: close them properly before deleting the files.
+      await Promise.all(versioned.map((tab) => Promise.race([tab.remote.close().catch(() => {}), pause(2000)])));
+      versioned = [];
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+      dirs = [];
+    });
+
+    /**
+     * One site on one device: every tab shares a database that lives on disk,
+     * so what one build leaves behind is what the next one finds. Each tab can
+     * be from a different build.
+     */
+    function site() {
+      const env = new FakeWorkerEnvironment();
+      const dir = mkdtempSync(join(tmpdir(), 'tributary-versions-'));
+      dirs.push(dir);
+      const server = new FakeServer();
+      /** Which builds opened the database, in order. */
+      const opens: string[] = [];
+      let n = 0;
+      const open = (build: Partial<Versions> & { label?: string; gate?: Promise<void> } = {}) => {
+        const label = build.label ?? `tab-${n + 1}`;
+        n++;
+        const tab = env.spawn({ name: 'db', config: null }, async () => {
+          opens.push(label);
+          if (build.gate) await build.gate;
+          return { db: new PGlite(dir), server, sync: FAST };
+        }, { appVersion: build.app, protocolVersion: build.protocol });
+        tabs.push(tab);
+        versioned.push(tab);
+        const upgrades: Versions[] = [];
+        tab.remote.onUpgradeRequired((v) => upgrades.push(v));
+        return { ...tab, upgrades };
+      };
+      return { env, dir, open, opens };
+    }
+
+    it('an older leader steps down when a newer tab joins, and the newer tab leads', async () => {
+      const { open, opens } = site();
+      const key = newKey();
+      const old = open({ app: 0, label: 'old' });
+      const local = (await old.remote.client.addWriteKey('app', key.privateKey)).local();
+      await local.exec('CREATE TABLE t (id int)');
+      await local.query('INSERT INTO t VALUES ($1)', [7]);
+      expect(old.remote.leader?.self).toBe(true);
+      expect(old.remote.upgradeRequired).toBeNull();
+
+      const newer = open({ app: 1, label: 'new' });
+      await waitLong(() => !!newer.remote.leader?.self, 'the newer tab to lead');
+
+      expect(old.upgrades).toEqual([{ protocol: PROTOCOL_VERSION, app: 1 }]);
+      expect(old.remote.upgradeRequired).toEqual({ protocol: PROTOCOL_VERSION, app: 1 });
+      await expect(old.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+      // Asking later still gets the answer.
+      const late: Versions[] = [];
+      old.remote.onUpgradeRequired((v) => late.push(v));
+      expect(late).toEqual(old.upgrades);
+
+      // The old leader closed the database before the new one opened it:
+      // everything it wrote is there.
+      const reopened = (await newer.remote.client.get('app', key.id))!.local();
+      expect((await reopened.query('SELECT id FROM t')).rows).toEqual([{ id: 7 }]);
+      expect(opens).toEqual(['old', 'new']);
+      expect(newer.upgrades).toEqual([]);
+    });
+
+    it('an older follower retires, its calls reject without being sent, and it never leads', async () => {
+      const { env, open, opens } = site();
+      const a = open({ app: 0, label: 'a' });
+      const b = open({ app: 0, label: 'b' });
+      expect(await b.remote.client.list()).toEqual([]);
+
+      const c = open({ app: 1, label: 'c' });
+      await waitLong(() => !!c.remote.leader?.self, 'the newer tab to lead');
+      expect(a.upgrades).toEqual([{ protocol: PROTOCOL_VERSION, app: 1 }]);
+      expect(b.upgrades).toEqual([{ protocol: PROTOCOL_VERSION, app: 1 }]);
+      // Tab b was ahead of c in the queue for the leader lock, and passed it on.
+      expect(opens).toEqual(['a', 'c']);
+
+      const requests: unknown[] = [];
+      env.openBus('db').addEventListener('message', (ev) => {
+        if (ev.data.k === 'req') requests.push(ev.data);
+      });
+      await expect(b.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+      await expect(b.remote.client.addWriteKey('app', newKey().privateKey)).rejects.toBeInstanceOf(UpgradeRequiredError);
+      await expect(b.remote.client.get('app', 'x')).rejects.toBeInstanceOf(UpgradeRequiredError);
+      await pause(20);
+      expect(requests).toEqual([]);
+
+      // Even with every newer tab gone, the retired tabs do not take over.
+      await c.remote.close();
+      await pause(100);
+      expect(opens).toEqual(['a', 'c']);
+      await expect(b.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+    });
+
+    it('calls a newer tab makes while the old leader is stepping down complete on the new leader', async () => {
+      const { open, opens } = site();
+      const key = newKey();
+      const old = open({ app: 0, label: 'old' });
+      await old.remote.client.addWriteKey('app', key.privateKey);
+
+      const newer = open({ app: 1, label: 'new' });
+      // Issued at once: no leader of this tab's version exists yet.
+      const early = [
+        newer.remote.client.list(),
+        newer.remote.client.get('app', key.id).then((stream) => stream!.getId()),
+      ];
+      expect(await Promise.all(early)).toEqual([[key.id], key.id]);
+      expect(newer.remote.leader?.self).toBe(true);
+      expect(opens).toEqual(['old', 'new']);
+    });
+
+    it('a newer tab arriving while the old leader is still opening the database takes over once it has', async () => {
+      const { open, opens } = site();
+      let openGate!: () => void;
+      const gate = new Promise<void>((r) => (openGate = r));
+      const old = open({ app: 0, label: 'old', gate });
+      await waitLong(() => opens.length === 1, 'the old tab to start opening the database');
+      // One call that may be repeated and one that may not, both waiting on the open.
+      const read = old.remote.client.list().catch((e) => e);
+      const write = old.remote.publish('x', 1).catch((e) => e);
+
+      const newer = open({ app: 1, label: 'new' });
+      const early = newer.remote.client.list();
+      await waitLong(() => old.upgrades.length === 1, 'the old tab to be told');
+      // The old tab still holds the lock: its database is mid-open.
+      await pause(50);
+      expect(opens).toEqual(['old']);
+
+      openGate();
+      expect(await early).toEqual([]);
+      expect(newer.remote.leader?.self).toBe(true);
+      expect(opens).toEqual(['old', 'new']);
+      // The write's outcome is unknown to the node; the read was re-sent and turned away.
+      expect(await write).toBeInstanceOf(LeaderChangedError);
+      expect(await read).toBeInstanceOf(UpgradeRequiredError);
+      await expect(old.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+    });
+
+    it('an old tab that joins late, with no newer tab alive, is refused by the database itself', async () => {
+      const { open, opens, dir } = site();
+      const key = newKey();
+      const newer = open({ app: 1, label: 'new' });
+      await newer.remote.client.addWriteKey('app', key.privateKey);
+      await newer.remote.close();
+
+      const old = open({ app: 0, label: 'old' });
+      // Issued before the old tab can know anything: it was never executed.
+      await expect(old.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+      await waitLong(() => old.upgrades.length === 1, 'the old tab to be told');
+      expect(old.upgrades).toEqual([{ protocol: PROTOCOL_VERSION, app: 1 }]);
+      await expect(old.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+
+      // It let go of the database and the lock, and changed nothing.
+      const again = open({ app: 1, label: 'new again' });
+      expect(await again.remote.client.list()).toEqual([key.id]);
+      expect(opens).toEqual(['new', 'old', 'new again']);
+      await again.remote.close();
+      const db = new PGlite(dir);
+      expect(await readVersionMark(db)).toEqual({ protocol: PROTOCOL_VERSION, app: 1 });
+      await db.close();
+    });
+
+    it('several old tabs that join late are each refused in turn', async () => {
+      const { open, opens } = site();
+      const newer = open({ app: 2, label: 'new' });
+      await newer.remote.client.list();
+      await newer.remote.close();
+
+      const first = open({ app: 1, label: 'first' });
+      const second = open({ app: 1, label: 'second' });
+      const outcome = second.remote.client.list().catch((e) => e);
+      await waitLong(() => first.upgrades.length === 1 && second.upgrades.length === 1, 'both old tabs to be told');
+      expect(second.upgrades).toEqual([{ protocol: PROTOCOL_VERSION, app: 2 }]);
+      // Its call did not hang: it was turned away, by the first tab or by the database.
+      const error = await outcome;
+      expect(error instanceof UpgradeRequiredError || error instanceof LeaderChangedError).toBe(true);
+      await expect(second.remote.client.list()).rejects.toBeInstanceOf(UpgradeRequiredError);
+      expect(opens).toEqual(['new', 'first', 'second']);
+    });
+
+    for (const [what, older, newerBuild] of [
+      ['a higher protocol version and the same app version', { protocol: 1, app: 3 }, { protocol: 2, app: 3 }],
+      ['the same protocol version and a higher app version', { protocol: 2, app: 3 }, { protocol: 2, app: 4 }],
+      ['both higher', { protocol: 1, app: 0 }, { protocol: 2, app: 1 }],
+    ] as const) {
+      it(`a tab with ${what} replaces the older one`, async () => {
+        const { open, opens } = site();
+        const old = open({ ...older, label: 'old' });
+        await old.remote.client.list();
+        const newer = open({ ...newerBuild, label: 'new' });
+        expect(await newer.remote.client.list()).toEqual([]);
+        expect(newer.remote.leader?.self).toBe(true);
+        expect(old.upgrades).toEqual([newerBuild]);
+        expect(newer.upgrades).toEqual([]);
+        expect(opens).toEqual(['old', 'new']);
+      });
+    }
+
+    it('two tabs that are each behind the other on one number both retire, and are told what to reach', async () => {
+      const { open } = site();
+      const a = open({ protocol: 2, app: 0 });
+      await a.remote.client.list();
+      const b = open({ protocol: 1, app: 1 });
+      await waitLong(() => a.upgrades.length === 1 && b.upgrades.length === 1, 'both to retire');
+      expect(a.upgrades).toEqual([{ protocol: 2, app: 1 }]);
+      expect(b.upgrades).toEqual([{ protocol: 2, app: 1 }]);
+    });
+
+    it('tabs on equal versions share a leader as before', async () => {
+      const { open, opens } = site();
+      const a = open({ protocol: 3, app: 5 });
+      const b = open({ protocol: 3, app: 5 });
+      const key = newKey();
+      await b.remote.client.addWriteKey('app', key.privateKey);
+      expect(await a.remote.client.list()).toEqual([key.id]);
+      expect(a.remote.leader).toEqual({ id: 'tab-1', self: true });
+      expect(b.remote.leader).toEqual({ id: 'tab-1', self: false });
+      expect(a.upgrades).toEqual([]);
+      expect(b.upgrades).toEqual([]);
+      expect(opens).toEqual(['tab-1']);
+    });
+
+    describe('the version mark', () => {
+      it('lives in the tributary schema and marks a database that direct mode created', async () => {
+        const { dir } = site();
+        const server = new FakeServer();
+        const key = newKey();
+
+        // A database from before worker mode: Tributary's schema, no mark.
+        const before = new PGlite(dir);
+        const direct = new TributaryClient({ server, db: before });
+        await direct.addWriteKey('app', key.privateKey);
+        expect(await readVersionMark(before)).toBeNull();
+        await before.close();
+
+        const db = new PGlite(dir);
+        const host = await TributaryHost.create({ db, server, emit: () => {}, versions: { protocol: 1, app: 4 } });
+        expect(await host.handle('test', 'client.list', [])).toEqual([key.id]);
+        const tables = await db.query<{ schemaname: string }>(
+          `SELECT schemaname FROM pg_tables WHERE tablename = 'version_mark'`,
+        );
+        expect(tables.rows).toEqual([{ schemaname: 'tributary' }]);
+        const schemas = await db.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'tributary_worker'`);
+        expect(schemas.rows).toEqual([]);
+        await host.close();
+
+        const after = new PGlite(dir);
+        expect(await readVersionMark(after)).toEqual({ protocol: 1, app: 4 });
+        await after.close();
+      });
+
+      it('remembers the highest of each number and refuses a build behind on either', async () => {
+        const { dir } = site();
+        const server = new FakeServer();
+        const openAs = async (versions: Versions) => {
+          const db = new PGlite(dir);
+          const host = await TributaryHost.create({ db, server, emit: () => {}, versions });
+          await host.close();
+        };
+        const mark = async () => {
+          const db = new PGlite(dir);
+          const value = await readVersionMark(db);
+          await db.close();
+          return value;
+        };
+
+        expect(await mark()).toBeNull();
+        await openAs({ protocol: 1, app: 2 });
+        expect(await mark()).toEqual({ protocol: 1, app: 2 });
+        await openAs({ protocol: 3, app: 2 });
+        expect(await mark()).toEqual({ protocol: 3, app: 2 });
+
+        for (const behind of [{ protocol: 2, app: 2 }, { protocol: 3, app: 1 }, { protocol: 2, app: 9 }]) {
+          const db = new PGlite(dir);
+          const refused = await TributaryHost.create({ db, server, emit: () => {}, versions: behind }).catch((e) => e);
+          expect(refused).toBeInstanceOf(DatabaseAheadError);
+          expect((refused as DatabaseAheadError).mark).toEqual({ protocol: 3, app: 2 });
+          expect(db.closed).toBe(true);
+        }
+        // Being refused raised nothing, not even the number the refused build was ahead on.
+        expect(await mark()).toEqual({ protocol: 3, app: 2 });
+      });
+    });
+
+    describe('on the bus', () => {
+      /** Two tabs on the current build, in memory, with a tap on their bus. */
+      function pair() {
+        const env = new FakeWorkerEnvironment();
+        const openTab = () => {
+          const tab = env.spawn({ name: 'db', config: null }, () => ({ db: new PGlite(), server: new FakeServer(), sync: FAST }));
+          tabs.push(tab);
+          const upgrades: Versions[] = [];
+          tab.remote.onUpgradeRequired((v) => upgrades.push(v));
+          return { ...tab, upgrades };
+        };
+        const bus = env.openBus('db');
+        const heard: any[] = [];
+        bus.addEventListener('message', (ev) => heard.push(ev.data));
+        return { openTab, bus, heard };
+      }
+
+      it('every message carries the protocol version, and hello and leader the app version', async () => {
+        const { openTab, heard } = pair();
+        const a = openTab();
+        const b = openTab();
+        await b.remote.client.list();
+        await a.remote.publish('x', 1);
+        await pause(20);
+
+        expect(new Set(heard.map((m) => m.k))).toEqual(new Set(['hello', 'leader', 'req', 'res', 'event']));
+        expect(heard.every((m) => m.v === PROTOCOL_VERSION)).toBe(true);
+        expect(heard.filter((m) => m.k === 'hello' || m.k === 'leader').every((m) => m.app === 0)).toBe(true);
+        expect(heard.filter((m) => m.k === 'event').every((m) => m.from === 'tab-1')).toBe(true);
+      });
+
+      it('a request from the future is not executed; it retires those who hear it', async () => {
+        const { openTab, bus, heard } = pair();
+        const a = openTab();
+        const b = openTab();
+        await b.remote.client.list();
+        heard.length = 0;
+
+        // Shaped like a request we would understand, but the sender says it is newer.
+        bus.postMessage({ k: 'req', v: 7, from: 'ghost', to: 'tab-1', id: 1, method: 'client.list', args: [] });
+        await waitFor(() => a.upgrades.length === 1 && b.upgrades.length === 1, 'both tabs to retire');
+
+        expect(a.upgrades).toEqual([{ protocol: 7, app: 0 }]);
+        expect(b.upgrades).toEqual([{ protocol: 7, app: 0 }]);
+        await pause(20);
+        expect(heard.filter((m) => m.to === 'ghost')).toEqual([]);
+      });
+
+      it('a kind of message that does not exist yet retires those who hear it', async () => {
+        const { openTab, bus } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        bus.postMessage({ k: 'quorum-vote', v: 2, term: 4 });
+        await waitFor(() => a.upgrades.length === 1, 'the tab to retire');
+        expect(a.upgrades).toEqual([{ protocol: 2, app: 0 }]);
+      });
+
+      it('a hello from the future is read for its versions and nothing else', async () => {
+        const { openTab, bus, heard } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        heard.length = 0;
+        bus.postMessage({ k: 'hello', v: 7, app: 5, from: { no: 'longer a string' } });
+        await waitFor(() => a.upgrades.length === 1, 'the tab to retire');
+        expect(a.upgrades).toEqual([{ protocol: 7, app: 5 }]);
+        // The leader did not answer it as it would a hello it understood.
+        await pause(20);
+        expect(heard).toEqual([]);
+      });
+
+      it('a request from older code is not executed, and its sender is told who is here', async () => {
+        const { openTab, bus, heard } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        heard.length = 0;
+
+        // Code from before versioning: no `v` at all.
+        bus.postMessage({ k: 'req', from: 'ghost', to: 'tab-1', id: 1, method: 'client.list', args: [] });
+        await waitFor(() => heard.length > 0, 'an answer');
+        expect(heard).toEqual([{ k: 'leader', v: PROTOCOL_VERSION, app: 0, id: 'tab-1' }]);
+        expect(a.upgrades).toEqual([]);
+        expect(await a.remote.client.list()).toEqual([]);
+      });
+
+      it('an unknown kind at our own version is reported, not swallowed', async () => {
+        const { openTab, bus } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        const warnings: unknown[][] = [];
+        const original = console.warn;
+        console.warn = (...args: unknown[]) => warnings.push(args);
+        try {
+          bus.postMessage({ k: 'mystery', v: PROTOCOL_VERSION });
+          bus.postMessage('not even an object');
+          await pause(20);
+        } finally {
+          console.warn = original;
+        }
+        expect(warnings.map((w) => String(w[0]))).toEqual([
+          expect.stringContaining('unknown bus message kind "mystery"'),
+          expect.stringContaining('malformed'),
+        ]);
+        expect(a.upgrades).toEqual([]);
+        expect(await a.remote.client.list()).toEqual([]);
+      });
+
+      it('a request that reaches a leader which has stepped down is answered', async () => {
+        const { openTab, bus, heard } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        bus.postMessage({ k: 'hello', v: PROTOCOL_VERSION, app: 1, from: 'ghost' });
+        await waitFor(() => a.upgrades.length === 1, 'the leader to retire');
+        heard.length = 0;
+
+        bus.postMessage({ k: 'req', v: PROTOCOL_VERSION, from: 'ghost', to: 'tab-1', id: 9, method: 'client.list', args: [] });
+        await waitFor(() => heard.length > 0, 'an answer');
+        expect(heard[0]).toMatchObject({ k: 'res', to: 'ghost', id: 9, ok: false, error: { name: 'UpgradeRequiredError' } });
+      });
+    });
+
+    it('rejects an app version that is not a whole number', () => {
+      const port = { postMessage: () => {}, addEventListener: () => {} };
+      const env = { port, locks: { request: async () => {} }, createChannel: () => ({ ...port, close: () => {} }) };
+      for (const bad of [-1, 1.5, Number.NaN]) {
+        expect(() => serveTributaryWorker(() => ({ db: new PGlite(), server: new FakeServer() }), { appVersion: bad }, env))
+          .toThrow('appVersion');
+      }
     });
   });
 });

@@ -13,8 +13,8 @@ import type { ObjectBlobMetadata } from '../server.js';
 import type { StreamStorageEstimate } from '../storage.js';
 import { SyncRequiredError, type SyncError, type SyncStatus } from '../tributaryStream.js';
 import {
-  LeaderChangedError,
-  type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type SyncAttachState, type WireError,
+  LeaderChangedError, UpgradeRequiredError,
+  type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type SyncAttachState, type Versions, type WireError,
   type WireSyncStatus,
 } from './protocol.js';
 import type { SyncControl, TributaryConnection } from './connection.js';
@@ -26,6 +26,8 @@ function reviveError(wire: WireError): Error {
     error.message = wire.message;
   } else if (wire.name === 'LeaderChangedError') {
     error = new LeaderChangedError();
+  } else if (wire.name === 'UpgradeRequiredError') {
+    error = new UpgradeRequiredError();
   } else {
     error = new Error(wire.message);
     error.name = wire.name;
@@ -350,6 +352,8 @@ export class RemoteTributary implements TributaryConnection {
   private stickySeq = new Map<string, number>();
   private leaderListeners = new Set<(info: LeaderInfo) => void>();
   private currentLeader: LeaderInfo | null = null;
+  private upgradeListeners = new Set<(required: Versions) => void>();
+  private upgrade: Versions | null = null;
   private closed = false;
   private closedPromise: Promise<void> | null = null;
   private resolveClosed: (() => void) | null = null;
@@ -387,6 +391,10 @@ export class RemoteTributary implements TributaryConnection {
       else pending.reject(reviveError(msg.error));
     } else if (msg.k === 'event') {
       this.deliver(msg.name, msg.payload, msg.sticky, msg.seq);
+    } else if (msg.k === 'upgrade') {
+      if (this.upgrade) return;
+      this.upgrade = { protocol: msg.protocol, app: msg.app };
+      for (const fn of this.upgradeListeners) fn(this.upgrade);
     } else if (msg.k === 'closed') {
       this.resolveClosed?.();
     } else if (msg.k === 'leader') {
@@ -426,7 +434,8 @@ export class RemoteTributary implements TributaryConnection {
    * If the leader goes away mid-call, reads and other idempotent calls are
    * transparently re-sent to the new leader. Writes reject with
    * LeaderChangedError, since only the caller knows whether repeating them is
-   * safe.
+   * safe. UpgradeRequiredError is never retried: it cannot succeed until the
+   * tab reloads.
    */
   async call(method: string, ...args: unknown[]): Promise<any> {
     for (let attempt = 0; ; attempt++) {
@@ -441,6 +450,7 @@ export class RemoteTributary implements TributaryConnection {
 
   private send(method: string, args: unknown[]): Promise<any> {
     if (this.closed) return Promise.reject(new Error('Tributary worker connection is closed'));
+    if (this.upgrade) return Promise.reject(new UpgradeRequiredError());
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -487,6 +497,26 @@ export class RemoteTributary implements TributaryConnection {
     this.leaderListeners.add(listener);
     if (this.currentLeader) listener(this.currentLeader);
     return () => this.leaderListeners.delete(listener);
+  }
+
+  /**
+   * The versions this tab must reach, once its worker has retired because
+   * newer code is using the database; null until then.
+   */
+  get upgradeRequired(): Versions | null {
+    return this.upgrade;
+  }
+
+  /**
+   * Called once when this tab's worker retires because a newer build of the
+   * application is using the database — immediately if it already has. From
+   * then on every call rejects with UpgradeRequiredError and nothing will
+   * work until the tab is reloaded into the newer build.
+   */
+  onUpgradeRequired(listener: (required: Versions) => void): () => void {
+    this.upgradeListeners.add(listener);
+    if (this.upgrade) listener(this.upgrade);
+    return () => this.upgradeListeners.delete(listener);
   }
 
   /**

@@ -16,6 +16,64 @@
  * wire-protocol message — which is what keeps worker mode fast.
  */
 
+/**
+ * ── Versions ─────────────────────────────────────────────────────────────
+ *
+ * After a deploy a user can have an old tab and a new tab open at once, and
+ * the oldest tab usually holds the leader lock. Two integers decide who may
+ * share a database:
+ *
+ * - the **protocol version** (PROTOCOL_VERSION below), owned by
+ *   tributary-client. It covers this wire format, Tributary's own schema and
+ *   PGlite's on-disk format;
+ * - the **app compatibility version**, supplied by the application (default
+ *   0) and bumped only when old application code can no longer safely share
+ *   the database or the event bus with new application code.
+ *
+ * A node is *behind* a peer, or behind the database, if it is lower on
+ * either number. A node that learns it is behind retires: it never leads,
+ * and it tells its tab that an upgrade is required.
+ *
+ * ── Frozen core ──────────────────────────────────────────────────────────
+ *
+ * Old code must always be able to read the following, so they can NEVER
+ * change, whatever PROTOCOL_VERSION becomes:
+ *
+ * - every bus message is an object with a numeric `v`: the sender's protocol
+ *   version;
+ * - the `hello` and `leader` kinds (`k`), and on both the numeric `app`: the
+ *   sender's app compatibility version;
+ * - the port message `{ k: 'upgrade', protocol, app }`;
+ * - the lock names and the bus channel name (the functions at the bottom of
+ *   this file);
+ * - where the database keeps its version mark: table
+ *   `tributary.version_mark`, columns `protocol` and `app` (host.ts).
+ *
+ * Everything else may change with a bump of PROTOCOL_VERSION. A receiver must
+ * not interpret a message whose `v` is higher than its own, beyond those
+ * version fields.
+ */
+export const PROTOCOL_VERSION = 1;
+
+export interface Versions {
+  protocol: number;
+  app: number;
+}
+
+/** True when `mine` is lower than `theirs` on either number. */
+export function isBehind(mine: Versions, theirs: Versions): boolean {
+  return mine.protocol < theirs.protocol || mine.app < theirs.app;
+}
+
+export function sameVersions(a: Versions, b: Versions): boolean {
+  return a.protocol === b.protocol && a.app === b.app;
+}
+
+/** The higher of each number. */
+export function maxVersions(a: Versions, b: Versions): Versions {
+  return { protocol: Math.max(a.protocol, b.protocol), app: Math.max(a.app, b.app) };
+}
+
 /** Structured-clone-safe description of an error. */
 export interface WireError {
   name: string;
@@ -35,16 +93,22 @@ export type PortMessage =
   | { k: 'res'; id: number; ok: false; error: WireError }
   | { k: 'event'; name: string; payload: unknown; sticky: boolean; seq: number }
   | { k: 'leader'; id: string; self: boolean }
+  /** Frozen. This node has retired: newer code is using the database. Carries the versions needed. */
+  | { k: 'upgrade'; protocol: number; app: number }
   | { k: 'closed' };
 
-/** Node ↔ node, over the shared BroadcastChannel. */
+/**
+ * Node ↔ node, over the shared BroadcastChannel. `v` is the sender's protocol
+ * version, on every message; `app` its app compatibility version.
+ */
 export type BusMessage =
-  | { k: 'hello'; from: string }
-  | { k: 'leader'; id: string }
-  | { k: 'req'; from: string; to: string; id: number; method: string; args: unknown[] }
-  | { k: 'res'; to: string; id: number; ok: true; value: unknown }
-  | { k: 'res'; to: string; id: number; ok: false; error: WireError }
-  | { k: 'event'; name: string; payload: unknown; sticky: boolean; seq: number };
+  | { k: 'hello'; v: number; app: number; from: string }
+  | { k: 'leader'; v: number; app: number; id: string }
+  | { k: 'req'; v: number; from: string; to: string; id: number; method: string; args: unknown[] }
+  | { k: 'res'; v: number; to: string; id: number; ok: true; value: unknown }
+  | { k: 'res'; v: number; to: string; id: number; ok: false; error: WireError }
+  /** `from` is the leader that emitted it; followers drop events from anyone else. */
+  | { k: 'event'; v: number; from: string; name: string; payload: unknown; sticky: boolean; seq: number };
 
 /** Minimal message endpoint: satisfied by Worker, DedicatedWorkerGlobalScope, MessagePort. */
 export interface PortLike {
@@ -133,6 +197,26 @@ export class LeaderChangedError extends Error {
   constructor() {
     super('Tributary worker leader changed; the pending operation is in an indeterminate state');
     this.name = 'LeaderChangedError';
+  }
+}
+
+/**
+ * Raised on a tab whose worker has retired because newer code is using the
+ * database. Nothing was executed and nothing will be until the tab reloads
+ * into the newer build; retrying cannot help.
+ */
+export class UpgradeRequiredError extends Error {
+  constructor() {
+    super('A newer version of this application is using the database; reload to upgrade');
+    this.name = 'UpgradeRequiredError';
+  }
+}
+
+/** Thrown by TributaryHost.create(): the database was last opened by newer code than this. */
+export class DatabaseAheadError extends Error {
+  constructor(readonly mark: Versions) {
+    super(`The database was opened by a newer version (protocol ${mark.protocol}, app ${mark.app})`);
+    this.name = 'DatabaseAheadError';
   }
 }
 

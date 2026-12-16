@@ -301,6 +301,85 @@ set of stream state.
 - `config` must be available in every tab, since any tab's worker may become
   leader.
 
+### Versions and upgrades
+
+After a deploy a user can have an old tab and a new tab open at once, and the
+oldest tab usually holds the leader lock. Two whole numbers decide which tabs
+may share a database:
+
+| | Owned by | Covers | Changes |
+|---|---|---|---|
+| **Protocol version** | `tributary-client` (`PROTOCOL_VERSION`) | the message format between workers, Tributary's own schema, PGlite's on-disk format | when you upgrade `tributary-client` to a release that bumps it |
+| **App compatibility version** | your application (`appVersion`, default 0) | your local tables and the meaning of your events | when you bump it |
+
+```ts
+serveTributaryWorker(create, { appVersion: 3, companion })
+```
+
+Supply `appVersion` here because the page and its worker come from the same
+build. **Bump it only when old application code can no longer safely share
+the database or the event bus with new application code**: a local-table
+change old code would corrupt or misread, or an event whose payload changed
+meaning. Most deploys do not bump it, and then old and new tabs simply keep
+sharing one leader.
+
+A tab is *behind* if it is lower on either number. Two rules follow:
+
+- **The database remembers the highest versions that have opened it.** A
+  worker that is behind that mark closes the database again without touching
+  it. This holds even when no newer tab is open.
+- **Newer tabs retire older ones.** When a tab from a newer build opens, every
+  older tab's worker retires; if one of them was leader it closes the database
+  and hands over, and the newer tab leads. The newer tab's calls wait for that
+  hand-over instead of going to the old leader.
+
+A **retired** tab can no longer use the database:
+
+- calls that were in flight reject with `LeaderChangedError` (their outcome is
+  unknown), as on any hand-over;
+- every later call rejects with `UpgradeRequiredError`, which is never retried;
+- `remote.onUpgradeRequired(listener)` fires — immediately, if it already
+  happened — with the versions the tab needs to reach. `remote.upgradeRequired`
+  holds the same value.
+
+The only way out is to load the newer build. For a PWA, a plain reload may be
+served the old build again by the service worker, so:
+
+```ts
+const ATTEMPTS = 'tributary-upgrade-attempts'
+
+remote.onUpgradeRequired(async () => {
+  // Cap the attempts so a tab can never reload in a loop. Clear the counter
+  // once the app has started normally.
+  const attempts = Number(sessionStorage.getItem(ATTEMPTS) ?? 0)
+  if (attempts >= 2) return showUpgradeBanner()   // "Close other tabs and reload"
+  sessionStorage.setItem(ATTEMPTS, String(attempts + 1))
+
+  const registration = await navigator.serviceWorker?.getRegistration()
+  if (registration) {
+    await registration.update()                    // ask the service worker to update
+    const incoming = registration.installing ?? registration.waiting
+    if (incoming) {
+      await new Promise<void>((resolve) => {       // wait for it to activate
+        if (incoming.state === 'activated') return resolve()
+        incoming.addEventListener('statechange', () => incoming.state === 'activated' && resolve())
+      })
+    }
+  }
+  location.reload()                                // then reload
+})
+```
+
+(The new service worker has to call `skipWaiting()`, or be told to, for the
+wait to end while old tabs are open.)
+
+> **Rolling back.** The mark only goes up. Once a build with a higher
+> `appVersion` has opened the database on a device, a build with a lower
+> number is refused there — so rolling back to it locks that device out until
+> you ship a build at or above the mark. If you must roll back code, keep the
+> number. The same applies to downgrading `tributary-client` across a protocol
+> bump.
+
 ### Why not PGliteWorker
 
 `@electric-sql/pglite/worker` forwards every wire-protocol message and every
