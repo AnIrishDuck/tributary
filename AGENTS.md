@@ -13,6 +13,7 @@ See README.md for architecture details.
 - **tributary-client/** — TypeScript library wrapping PGLite with persistence
 - **tributary-cli/** — TypeScript CLI for debugging and testing
 - **apps/scribe/** — markdown document editor app (scribe-data, scribe-cli, scribe-react)
+- **apps/scribe/scribe-e2e/** — end-to-end tests: scribe-react in headless Chromium against a local Supabase stack
 - **cli-tests/** — bash integration test scripts
 
 ## Dependencies & building
@@ -34,6 +35,17 @@ Run `make test` to run all tests. Components can be tested individually:
 
 - `make test-client` — tributary-client (vitest)
 - `make test-cli-scripts` — cli-tests (bash scripts)
+- `make e2e` — scribe end-to-end tests (see below)
+
+### End-to-end tests
+
+`make e2e` starts a throwaway local Supabase stack in Docker (migrations,
+Auth, Storage, the edge functions) plus the built scribe-react app, runs the
+Playwright tests in `apps/scribe/scribe-e2e/` in headless Chromium, and stops
+everything again. Use it to check any change that affects what a user sees or
+how data syncs. To iterate, `make e2e-up` once, `make e2e-run` as often as
+needed, then `make e2e-down`. See `apps/scribe/scribe-e2e/README.md` for
+debugging failures and writing tests.
 
 **We never use mocks.** We prefer fakes that can be substituted for real clients
 for thorough integration testing.
@@ -48,6 +60,7 @@ For TypeScript crypto: tweetnacl / tweetnacl-ts.
 
 ## Important
 
-- **Do not start servers.** The environment is a Docker container. Ask the user
-  if you need a server running.
+- **Do not start servers**, apart from the e2e stack through the `make e2e*`
+  targets, which start and stop their own. Ask the user if you need any other
+  server running. Always `make e2e-down` when done with `make e2e-up`.
 - All components must be thoroughly tested.
