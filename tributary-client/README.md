@@ -121,8 +121,17 @@ Get a `TributaryLocal` given an application ID and url-base64 encoded stream ID,
 
 The `TributaryStream` object exposes methods for database operations.
 
-It sets the appropriate schema `search_path` before each operation to ensure that
-they operate on the correct set of tables:
+Before each operation it sets `search_path` to the stream's own schema, then
+`public` (scoped to that operation's transaction with `SET LOCAL`), so that
+unqualified table names refer to the stream's tables. The same path is used when
+`sync()` replays SQL from other devices.
+
+Tributary's own bookkeeping schema, `tributary` (`streams`, which holds read and
+write keys, `config` and `sync_errors`), is **not** on the path: stream SQL cannot
+reach those tables by bare name. A stream may create its own tables with those
+names; they live in the stream's schema and do not touch Tributary's. This keeps
+accidental references out of synced blobs; it does not stop SQL that names
+`tributary.<table>` explicitly or changes its own `search_path`.
 
 ### query(query, params?)
 Execute SQL query with persistence guarantee
@@ -152,8 +161,9 @@ schema search path set before each operation.
 ## Local API
 The `TributaryLocal` object exposes methods for local (non-synced) database operations.
 
-It sets the appropriate schema `search_path` before each operation to ensure that
-they operate on the correct set of tables:
+It shares its stream's schema and uses the same `search_path` (the stream's schema,
+then `public`, without `tributary`; see the Stream API above), set before each
+operation so that unqualified table names refer to that schema's tables:
 
 ### query(query, params?)
 Execute SQL query with persistence guarantee

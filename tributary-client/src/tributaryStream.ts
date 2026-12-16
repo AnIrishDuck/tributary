@@ -114,8 +114,12 @@ export class TributaryStream implements TributaryStreamApi {
     this.schemaName = `"${this.rawSchemaName}"`;
     // Pre-compute the SET LOCAL statement. SET LOCAL scopes the search_path
     // to the current transaction, preventing concurrent operations on other
-    // streams from stomping on it.
-    this.searchPathSQL = `SET LOCAL search_path TO ${this.schemaName}, tributary, public`;
+    // streams from stomping on it. The `tributary` schema is deliberately NOT
+    // on the path: application SQL, and SQL replayed from synced blobs, must
+    // not reach Tributary's bookkeeping tables (streams, config, sync_errors,
+    // version_mark) by bare name. Tributary's own statements always qualify
+    // them as `tributary.<table>`.
+    this.searchPathSQL = `SET LOCAL search_path TO ${this.schemaName}, public`;
     debug("schemaName", this.schemaName);
   }
 
