@@ -17,6 +17,8 @@ export interface StackEnv {
   anonKey: string
   serviceRoleKey: string
   appUrl: string
+  /** Lifetime of an access token in seconds. */
+  jwtExpiry?: number
 }
 
 export const stack = (): StackEnv => readEnv()
@@ -189,4 +191,163 @@ export async function editNote(page: Page, currentText: string, markdown: string
   await setEditorContent(page, markdown)
   await page.getByRole('button', { name: 'Update Note' }).click()
   await expect(page).not.toHaveURL(/&edit$/)
+}
+
+// ---------------------------------------------------------------------------
+// Auth helpers
+// ---------------------------------------------------------------------------
+
+/** Signs out through the account menu (only on the home page) and waits for the login screen. */
+export async function logout(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.locator('input[type=email]')).toBeVisible({ timeout: 30_000 })
+}
+
+/**
+ * Fills in and submits the login form on a page that already shows it, then
+ * goes to the home page (the form can come up on any route).
+ */
+export async function submitLogin(page: Page, user: Pick<TestUser, 'email' | 'password'>): Promise<void> {
+  await page.locator('input[type=email]').fill(user.email)
+  await page.locator('input[type=password]').fill(user.password)
+  await page.locator('button[type=submit]').click()
+  await expect(page.locator('input[type=email]')).toBeHidden({ timeout: 30_000 })
+  await goHome(page)
+}
+
+/** Goes to the home page without reloading (a reload would restart the tab's worker). */
+export async function goHome(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    window.location.hash = '#/'
+  })
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({ timeout: 60_000 })
+}
+
+/** From a note's page, goes back to its library (where notes are added) without reloading. */
+export async function backToLibrary(page: Page): Promise<void> {
+  await page.getByRole('navigation').getByRole('link', { name: '/', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open menu' })).toBeVisible({ timeout: 30_000 })
+}
+
+/** Fills in the new-note editor and presses "Add Note", without waiting for the outcome. */
+export async function submitNote(page: Page, markdown: string): Promise<void> {
+  await page.getByRole('button', { name: 'Open menu' }).click()
+  await page.getByRole('link', { name: 'Add Note' }).click()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await setEditorContent(page, markdown)
+  await page.getByRole('button', { name: 'Add Note' }).click()
+}
+
+/** Opens another tab in the same browser profile as `page` (shared storage, shared database). */
+export async function newTab(page: Page): Promise<Page> {
+  const tab = await page.context().newPage()
+  await tab.goto(stack().appUrl)
+  return tab
+}
+
+export interface StoredSession {
+  access_token: string
+  refresh_token: string
+  expires_at: number
+  user: { id: string; email: string }
+}
+
+/** The Supabase session this browser profile has persisted, or null when signed out. */
+export async function storedSession(page: Page): Promise<StoredSession | null> {
+  return page.evaluate(() => {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)!
+      if (/^sb-.*-auth-token$/.test(key)) return JSON.parse(localStorage.getItem(key)!)
+    }
+    return null
+  })
+}
+
+function jwtClaims(token: string): { sub?: string; exp?: number; role?: string } {
+  try {
+    return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+  } catch {
+    return {}
+  }
+}
+
+export interface SeenRequest {
+  method: string
+  url: string
+  status: number
+  /** `sub` of the bearer token the request carried (undefined for the anon key). */
+  sub?: string
+  /** Seconds the bearer token had left when the response arrived (negative: expired). */
+  tokenTtl?: number
+  token?: string
+  at: number
+}
+
+/**
+ * Records every request this browser profile makes to the edge functions,
+ * with whose token it carried. Requests made by a tab's worker are included.
+ */
+export function watchFunctionRequests(context: BrowserContext): SeenRequest[] {
+  const seen: SeenRequest[] = []
+  const { functionsUrl } = stack()
+  context.on('response', async (res) => {
+    const req = res.request()
+    if (!res.url().startsWith(functionsUrl) || req.method() === 'OPTIONS') return
+    const headers = await req.allHeaders().catch(() => ({}) as Record<string, string>)
+    const token = headers['authorization']?.replace(/^Bearer /, '')
+    const claims = token ? jwtClaims(token) : {}
+    seen.push({
+      method: req.method(),
+      url: res.url().slice(functionsUrl.length),
+      status: res.status(),
+      sub: claims.sub,
+      tokenTtl: claims.exp !== undefined ? claims.exp - Date.now() / 1000 : undefined,
+      token,
+      at: Date.now(),
+    })
+  })
+  return seen
+}
+
+/** True for a stream entry upload (the write path; always made by the worker). */
+export const isUpload = (r: SeenRequest): boolean => r.method === 'POST' && /^\/stream\/[^/]+$/.test(r.url)
+
+async function restSelect(query: string): Promise<any[]> {
+  const { apiUrl, serviceRoleKey } = stack()
+  const res = await fetch(`${apiUrl}/rest/v1/${query}`, {
+    headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+  })
+  if (!res.ok) throw new Error(`rest ${query} failed (${res.status}): ${await res.text()}`)
+  return res.json()
+}
+
+/** How many stream entries the server holds that `userId` uploaded (service role, bypasses RLS). */
+export async function serverEntryCount(userId: string): Promise<number> {
+  return (await restSelect(`blobs?select=id&owner_id=eq.${userId}`)).length
+}
+
+/** Waits until the server holds more than `before` entries uploaded by `userId`. */
+export async function expectUploaded(userId: string, before: number): Promise<number> {
+  let count = before
+  await expect(async () => {
+    count = await serverEntryCount(userId)
+    expect(count).toBeGreaterThan(before)
+  }).toPass({ timeout: 45_000 })
+  return count
+}
+
+/**
+ * Revokes every session the user has, as "sign out" on another device does
+ * (the app signs out with Supabase's default global scope). Access tokens
+ * already handed out stop being accepted by the edge functions, and refresh
+ * tokens stop working.
+ */
+export async function revokeSessions(accessToken: string): Promise<void> {
+  const { apiUrl, anonKey } = stack()
+  const res = await fetch(`${apiUrl}/auth/v1/logout?scope=global`, {
+    method: 'POST',
+    headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
+  })
+  if (!res.ok) throw new Error(`revoking sessions failed (${res.status}): ${await res.text()}`)
 }

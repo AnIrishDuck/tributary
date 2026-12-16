@@ -95,8 +95,31 @@ Use the fixtures and actions in [`tests/helpers.ts`](tests/helpers.ts):
   requests to the stack; any unexpected one fails the test. Declare expected
   ones with `allowProblem(/pattern/)`.
 
+## Token expiry tests
+
+`auth-expiry.spec.ts` needs access tokens that expire while a test runs, so it
+is skipped unless the stack was started with a short token lifetime:
+
+```bash
+E2E_JWT_EXPIRY=100 make e2e-up
+make e2e-run                      # every test, now with 100-second tokens
+make e2e-down
+```
+
+Keep the lifetime above 90 seconds: below that the Supabase client considers
+every token about to expire and refreshes it on every call. These tests wait
+for tokens to expire, so each takes two to four minutes.
+
 ## Known bugs
 
-`notes.spec.ts` has a test marked `test.fail()`: in the session that created a
-library, editing a note in it shows the new-note template instead of the note
-until the page is reloaded. Remove `test.fail()` once that is fixed.
+These tests are marked `test.fail()`; remove the mark once the bug is fixed.
+
+- `auth-worker.spec.ts`, "signing out on one tab stops the worker of the other
+  tab": the other tab shows the login screen but keeps its worker running,
+  with the signed-out user's database open.
+- `auth-worker.spec.ts`, "after a sign-out on another tab, a different user
+  signing in here does not get the first user's database": the next user to
+  sign in on that tab is attached to the previous user's local database.
+- `auth-expiry.spec.ts`, "a write made after the token expired in a hidden tab
+  is retried with a fresh token": the save fails with `401 - Invalid JWT`
+  instead; only uploads ask for a fresh token, and a save reads first.

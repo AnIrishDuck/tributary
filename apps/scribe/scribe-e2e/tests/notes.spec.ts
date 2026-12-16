@@ -31,15 +31,10 @@ test('edit a note', async ({ newDevice }) => {
   await expect(page.getByText(/version: \w+ \(2\/2\)/)).toBeVisible()
 })
 
-// KNOWN BUG, expected to fail. In the session that created a library, the
-// editor for a note in it shows the new-note template instead of the note,
-// and stays that way while the editor is open (the editor waits for
-// syncStatus[prefix].synced, which this session has not set yet for the new
-// library). Pressing "Update Note" there would replace the note with the
-// template. A reload makes it work, as the test above shows.
-// When this starts passing, Playwright reports it: remove test.fail().
+// Before the Tributary worker, the editor showed the new-note template here
+// until the page was reloaded: the session that created the library never
+// marked it synced.
 test('editing a note straight after creating it shows the note', async ({ newDevice }) => {
-  test.fail()
   const user = await createUser()
   const page = await newDevice()
   await onboard(page, user)

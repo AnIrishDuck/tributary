@@ -40,6 +40,11 @@ const ENV_FILE = path.join(STACK, 'env.json')
 export const APP_PORT = 55300
 const API_URL = 'http://127.0.0.1:55321'
 
+// Lifetime of an access token, in seconds. E2E_JWT_EXPIRY overrides the value
+// in stack/config.jsonc: a short one lets the token-refresh tests see real
+// expired tokens (see tests/auth-expiry.spec.ts).
+const JWT_EXPIRY = process.env.E2E_JWT_EXPIRY ? Number(process.env.E2E_JWT_EXPIRY) : null
+
 const FUNCTIONS = ['stream', 'blob']
 const EXCLUDED_SERVICES = ['studio', 'imgproxy', 'logflare', 'vector', 'realtime', 'supavisor', 'postgres-meta']
 
@@ -149,7 +154,15 @@ function assembleProject() {
   fs.rmSync(PROJECT, { recursive: true, force: true })
   const sb = path.join(PROJECT, 'supabase')
   fs.mkdirSync(path.join(sb, 'functions'), { recursive: true })
-  fs.copyFileSync(path.join(PKG, 'stack/config.jsonc'), path.join(sb, 'config.jsonc'))
+  let config = fs.readFileSync(path.join(PKG, 'stack/config.jsonc'), 'utf8')
+  if (JWT_EXPIRY !== null) {
+    if (!Number.isInteger(JWT_EXPIRY) || JWT_EXPIRY <= 0) throw new Error('E2E_JWT_EXPIRY must be a whole number of seconds')
+    const patched = config.replace(/"jwt_expiry":\s*\d+/, `"jwt_expiry": ${JWT_EXPIRY}`)
+    if (patched === config) throw new Error('stack/config.jsonc has no jwt_expiry to override')
+    config = patched
+    log(`access tokens expire after ${JWT_EXPIRY}s (E2E_JWT_EXPIRY)`)
+  }
+  fs.writeFileSync(path.join(sb, 'config.jsonc'), config)
   fs.cpSync(path.join(ROOT, 'supabase/migrations'), path.join(sb, 'migrations'), {
     recursive: true,
     filter: (src) => fs.statSync(src).isDirectory() || src.endsWith('.sql'),
@@ -230,6 +243,7 @@ export async function up() {
     anonKey: status.ANON_KEY,
     serviceRoleKey: status.SERVICE_ROLE_KEY,
     appUrl,
+    jwtExpiry: Number(/"jwt_expiry":\s*(\d+)/.exec(fs.readFileSync(path.join(PROJECT, 'supabase/config.jsonc'), 'utf8'))[1]),
   }
   fs.writeFileSync(ENV_FILE, JSON.stringify(env, null, 2) + '\n')
   log(`stack up in ${((Date.now() - t0) / 1000).toFixed(0)}s; app at ${appUrl}`)
