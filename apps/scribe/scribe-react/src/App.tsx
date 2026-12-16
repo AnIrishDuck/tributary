@@ -8,6 +8,8 @@ import { createClient as createSupabaseClient, SupabaseClient, Session } from '@
 import nacl from 'tweetnacl'
 import * as base64url from 'urlsafe-base64'
 import { openTributary, closeTributary, wipeDatabase } from './db/persistence'
+import { type UpgradeState, browserUpgradeEnvironment, loadNewestBuild, watchForUpgrade } from './db/upgrade'
+import { UpgradeScreen } from './components/UpgradeScreen'
 import { CONFIG } from './config'
 import { ShieldCheckIcon, ExclamationCircleIcon, LockClosedIcon } from '@heroicons/react/24/outline'
 import SetPasswordPage from './pages/SetPasswordPage'
@@ -365,6 +367,7 @@ function App() {
   const [client, setClient] = useState<TributaryClientApi | null>(null)
   const [server, setServer] = useState<TributaryServer | null>(null)
   const [remote, setRemote] = useState<RemoteTributary | null>(null)
+  const [upgrade, setUpgrade] = useState<UpgradeState | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!supabaseAuth) // skip auth gate if no supabase auth
   const [error, setError] = useState<string | null>(null)
@@ -575,6 +578,13 @@ function App() {
     }
   }, [authReady, session, encryptedStorageEnabled, storageKey])
 
+  // Once a newer build of Scribe is using the local database, this tab's
+  // worker retires and every call fails: reload into the newer build.
+  useEffect(() => {
+    if (!remote) return
+    return watchForUpgrade(remote, browserUpgradeEnvironment(), setUpgrade)
+  }, [remote])
+
   // Persist the root seed when encrypted storage is NOT enabled, so that PWA
   // restarts can re-derive the key pair without prompting for the password.
   // When encrypted storage IS enabled, never persist the seed — the user must
@@ -699,6 +709,12 @@ function App() {
 
     return () => { mounted = false }
   }, [client, derivedKeyPair, passwordRecovery, encryptedStorageEnabled])
+
+  // Takes precedence over every other screen, the error screen included: the
+  // database is not broken and must not be cleared, it belongs to newer code.
+  if (upgrade) {
+    return <UpgradeScreen state={upgrade} onReload={() => void loadNewestBuild(browserUpgradeEnvironment())} />
+  }
 
   // Show SetPasswordPage during password recovery flow (wait for client to be ready)
   if (passwordRecovery && session && supabaseAuth && client) {

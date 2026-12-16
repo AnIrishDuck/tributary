@@ -6,7 +6,7 @@ import { Buffer } from 'buffer'
 import { PGlite } from '@electric-sql/pglite'
 import { EncryptedIdbFs, FlushOnCloseIdbFs, TributaryServer, serveTributaryWorker } from 'tributary-client'
 import { scribeSyncCompanion } from 'scribe-react-sync/src/workerSync'
-import type { ScribeWorkerConfig } from './workerConfig'
+import { SCRIBE_APP_VERSION, type ScribeWorkerConfig } from './workerConfig'
 
 /**
  * The Scribe Tributary worker.
@@ -37,5 +37,6 @@ serveTributaryWorker<ScribeWorkerConfig>(({ name, config }) => {
 
   return { db, server }
 }, {
+  appVersion: SCRIBE_APP_VERSION,
   companion: (connection) => scribeSyncCompanion(connection),
 })
