@@ -1253,6 +1253,34 @@ describe('worker mode', () => {
     });
 
     describe('the version mark', () => {
+      it('lives in the tributary schema and marks a database that direct mode created', async () => {
+        const { dir } = site();
+        const server = new FakeServer();
+        const key = newKey();
+
+        // A database from before worker mode: Tributary's schema, no mark.
+        const before = new PGlite(dir);
+        const direct = new TributaryClient({ server, db: before });
+        await direct.addWriteKey('app', key.privateKey);
+        expect(await readVersionMark(before)).toBeNull();
+        await before.close();
+
+        const db = new PGlite(dir);
+        const host = await TributaryHost.create({ db, server, emit: () => {}, versions: { protocol: 1, app: 4 } });
+        expect(await host.handle('test', 'client.list', [])).toEqual([key.id]);
+        const tables = await db.query<{ schemaname: string }>(
+          `SELECT schemaname FROM pg_tables WHERE tablename = 'version_mark'`,
+        );
+        expect(tables.rows).toEqual([{ schemaname: 'tributary' }]);
+        const schemas = await db.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'tributary_worker'`);
+        expect(schemas.rows).toEqual([]);
+        await host.close();
+
+        const after = new PGlite(dir);
+        expect(await readVersionMark(after)).toEqual({ protocol: 1, app: 4 });
+        await after.close();
+      });
+
       it('remembers the highest of each number and refuses a build behind on either', async () => {
         const { dir } = site();
         const server = new FakeServer();

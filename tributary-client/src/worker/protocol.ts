@@ -47,7 +47,7 @@
  * - the lock names and the bus channel name (the functions at the bottom of
  *   this file);
  * - where the database keeps its version mark: table
- *   `tributary_worker.version_mark`, columns `protocol` and `app` (host.ts).
+ *   `tributary.version_mark`, columns `protocol` and `app` (host.ts).
  *
  * Everything else may change with a bump of PROTOCOL_VERSION. A receiver must
  * not interpret a message whose `v` is higher than its own, beyond those
