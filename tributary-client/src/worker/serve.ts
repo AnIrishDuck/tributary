@@ -12,7 +12,7 @@ import type { Server } from '../server.js';
 import type { TributaryConnection } from './connection.js';
 import { TributaryHost } from './host.js';
 import { TributaryWorkerNode } from './node.js';
-import type { ChannelLike, LockManagerLike, PortLike, PortRequest } from './protocol.js';
+import { PROTOCOL_VERSION, type ChannelLike, type LockManagerLike, type PortLike, type PortRequest } from './protocol.js';
 import type { SyncTuning } from './sync.js';
 
 export interface WorkerInit<Config = unknown> {
@@ -31,6 +31,19 @@ export interface WorkerResources {
 type Teardown = void | (() => void | Promise<void>);
 
 export interface ServeOptions<Config = unknown> {
+  /**
+   * The application's compatibility version: a whole number, default 0.
+   *
+   * Bump it only in a build whose application code can no longer safely share
+   * the database or the event bus with older builds still open in other tabs
+   * — for example after a change to local tables that old code would corrupt,
+   * or to the meaning of an event. Most deploys do not bump it. Tabs on a
+   * lower number are retired as soon as one on a higher number opens.
+   *
+   * Never lower it: a device that has opened the database with a higher
+   * number refuses any build with a lower one.
+   */
+  appVersion?: number;
   /**
    * Application code to run beside the host, in the worker that is currently
    * leader — the place for work that must happen once for all tabs and off
@@ -51,6 +64,8 @@ export interface WorkerEnvironment {
   createChannel: (name: string) => ChannelLike;
   /** Fixed node id; random when omitted. */
   nodeId?: string;
+  /** Stand in for PROTOCOL_VERSION, to simulate another build in tests. */
+  protocolVersion?: number;
 }
 
 function globalEnvironment(): WorkerEnvironment {
@@ -76,6 +91,10 @@ export function serveTributaryWorker<Config = unknown>(
   options: ServeOptions<Config> = {},
   environment: WorkerEnvironment = globalEnvironment(),
 ): void {
+  const appVersion = options.appVersion ?? 0;
+  if (!Number.isInteger(appVersion) || appVersion < 0) {
+    throw new Error('serveTributaryWorker: appVersion must be a whole number, 0 or greater');
+  }
   let started = false;
   environment.port.addEventListener('message', (ev) => {
     const msg = ev.data as PortRequest;
@@ -85,12 +104,13 @@ export function serveTributaryWorker<Config = unknown>(
     const node = new TributaryWorkerNode({
       name: init.name,
       id: environment.nodeId,
+      versions: { protocol: environment.protocolVersion ?? PROTOCOL_VERSION, app: appVersion },
       port: environment.port,
       locks: environment.locks,
       createChannel: environment.createChannel,
-      createHost: async (emit) => {
+      createHost: async (emit, versions) => {
         const resources = await create(init);
-        const host = await TributaryHost.create({ ...resources, emit });
+        const host = await TributaryHost.create({ ...resources, emit, versions });
         if (options.companion) {
           // The companion is a client like any other: if it fails, storage
           // keeps serving the tabs.
