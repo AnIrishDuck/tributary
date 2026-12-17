@@ -12,7 +12,10 @@ import type { Server } from '../server.js';
 import type { TributaryConnection } from './connection.js';
 import { TributaryHost } from './host.js';
 import { TributaryWorkerNode } from './node.js';
-import { PROTOCOL_VERSION, type ChannelLike, type LockManagerLike, type PortLike, type PortRequest } from './protocol.js';
+import { idbControlStore } from './control.js';
+import {
+  PROTOCOL_VERSION, type ChannelLike, type ControlStoreLike, type LockManagerLike, type PortLike, type PortRequest,
+} from './protocol.js';
 import type { SyncTuning } from './sync.js';
 
 export interface WorkerInit<Config = unknown> {
@@ -55,6 +58,18 @@ export interface ServeOptions<Config = unknown> {
    * cannot load it. May return a teardown function.
    */
   companion?: (connection: TributaryConnection, init: WorkerInit<Config>) => Teardown | Promise<Teardown>;
+  /**
+   * Delete everything `create(init)` would open, and anything else the
+   * application keeps for this database name. Needed for a tab's destroy().
+   *
+   * It is called in whichever worker holds the leader lock, with the database
+   * closed in every tab, and without `create` having run: it must not need
+   * the database to be openable. It may run in a different tab from the one
+   * that asked, and again after an attempt that failed. Reject if the data
+   * could not be deleted — for IndexedDB, deleteIndexedDatabase() does —
+   * and the deletion stays pending.
+   */
+  destroy?: (init: WorkerInit<Config>) => void | Promise<void>;
 }
 
 /** The pieces of the worker global scope this module uses; injectable for tests. */
@@ -62,6 +77,7 @@ export interface WorkerEnvironment {
   port: PortLike;
   locks: LockManagerLike;
   createChannel: (name: string) => ChannelLike;
+  control: ControlStoreLike;
   /** Fixed node id; random when omitted. */
   nodeId?: string;
   /** Stand in for PROTOCOL_VERSION, to simulate another build in tests. */
@@ -78,6 +94,7 @@ function globalEnvironment(): WorkerEnvironment {
     port: scope,
     locks: { request: (name, callback) => locks.request(name, callback) },
     createChannel: (name) => new BroadcastChannel(name) as unknown as ChannelLike,
+    control: idbControlStore(),
   };
 }
 
@@ -108,6 +125,8 @@ export function serveTributaryWorker<Config = unknown>(
       port: environment.port,
       locks: environment.locks,
       createChannel: environment.createChannel,
+      control: environment.control,
+      destroy: options.destroy ? async () => { await options.destroy!(init); } : undefined,
       createHost: async (emit, versions) => {
         const resources = await create(init);
         const host = await TributaryHost.create({ ...resources, emit, versions });

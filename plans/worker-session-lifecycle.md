@@ -152,12 +152,18 @@ fields join the frozen core, like the version mark.
    the control record. If `destroyPending`, it runs the destroy (Part 3). Then,
    if the record's generation is not its own, it shuts down; otherwise it
    opens the database as today.
-2. *On the bus*, `hello`, `leader` and `req` carry the sender's generation. A
-   node that sees a higher one shuts down. A leader that receives a request
-   from a lower one refuses it, and the sender shuts down on the refusal.
-3. *`shutdown` message*: a node that receives `{ k: 'shutdown', gen }` with a
-   generation above its own shuts down. This is only for promptness; rules 1
-   and 2 are what make it safe.
+2. *On the bus*, every message carries the sender's generation. A node that
+   sees one different from its own acts on nothing in the message and reads
+   the control record again. If the record has moved on from its own
+   generation it shuts down; if not, the sender is the stale one, and the node
+   announces itself so that the sender finds out.
+3. *`shutdown` message*: `{ k: 'shutdown', gen }` makes a node read the record
+   again in the same way. This is only for promptness; rule 1 is what makes
+   it safe.
+
+The record is the only authority. A message is never trusted on its own, so a
+record that went backwards (site data cleared with tabs open) cannot set tabs
+shutting each other down.
 
 "Shuts down" means what `close()` does today, for a stated reason: fail
 pending requests, close the host if leading (flushing the database), release
@@ -171,10 +177,13 @@ control record, broadcasts `shutdown`, shuts itself down, and then takes the
 leader lock once and releases it. Any node queued ahead of it either has
 already shut down or does so under rule 1, so when the lock is granted the
 database is closed everywhere. Only then does the call resolve. If the lock
-is not granted within a timeout, the call says so instead of resolving.
+is not granted within a timeout, the call rejects with
+`ShutdownIncompleteError` (`code: 'timeout'`).
 
-`shutdown` should join the frozen core, so that a future build can always shut
-down tabs running an older one. Retired nodes obey it too.
+`shutdown` joins the frozen core, so that a future build can always shut down
+tabs running an older one. Retired nodes obey it too, and a retired tab may
+call `shutdownAll()`; it may not call `destroy()`, because an older build may
+not know where a newer one keeps its data.
 
 ### Part 3: destroy (runtime)
 
@@ -189,16 +198,19 @@ destroy?: (init: WorkerInit<Config>) => Promise<void>
 **New call: `remote.destroy()`.** As `shutdownAll()`, except the control
 record write also sets `destroyPending`, and once the node holds the leader
 lock it runs `destroy(init)` and clears the flag before releasing. The call
-resolves with whether the delete happened.
+resolves only if the data is gone, and otherwise rejects with
+`ShutdownIncompleteError` (`code: 'destroy-failed'`). A tab that later finds a
+deletion pending and cannot carry it out is closed with reason
+`destroy-failed` and is not given the database.
 
 - Because of rule 1, a destroy that was interrupted (tab closed, browser
   quit) is completed by the next node to hold the lock, of any generation,
   before the database can be opened.
 - `destroy` does not open the database and needs no key, so it works from the
   error screen when the database is corrupt.
-- A blocked `deleteDatabase` is not success. The implementation waits for it;
-  if it is still blocked at the timeout, `destroyPending` stays set and the
-  caller is told. The only thing that can block it is a connection outside
+- A blocked `deleteDatabase` is not success. The runtime exports
+  `deleteIndexedDatabase()`, which rejects if the delete is still blocked at
+  its timeout; `destroyPending` then stays set and the caller is told. The only thing that can block it is a connection outside
   the runtime, such as a tab still running a build from before worker mode.
 
 ### Scribe on top of this
@@ -227,9 +239,9 @@ database holds nothing unsynced, and clearing loses only local-only state.
 
 ## Protocol changes
 
-- Bus: `gen` on `hello`, `leader`, `req`; new `shutdown` kind.
-- Port: `closed` gains a `reason` (`'closed' | 'shutdown' | 'destroyed'`); new
-  requests for `shutdownAll` and `destroy`.
+- Bus: `gen` on every message; new `shutdown` kind.
+- Port: `closed` gains a `reason` (`'closed' | 'shutdown' | 'destroy-failed'`);
+  a new `end` request carries `shutdownAll` and `destroy`.
 - Frozen core additions: the control record, `shutdown`.
 - Bump `PROTOCOL_VERSION` to 2. No application runs version 1 yet if this
   lands before or with the Scribe switch.
@@ -321,6 +333,10 @@ previous holder's database.
   session shows up as a failed read, not as a session end.
 
 ## Order of work
+
+Step 1 is implemented on this branch (`tributary-client/src/worker`, tests in
+`test/worker-mode.test.ts` and `test/worker-control.test.ts`, and the
+real-browser check in `bench/worker-mode/e2e.mjs`).
 
 1. Runtime PR: control record, generations, `shutdownAll`, `destroy`, with
    fakes and tests.

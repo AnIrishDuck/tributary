@@ -115,5 +115,56 @@ assert.deepEqual(await d.call('localQuery', `SELECT id FROM scratch ORDER BY id`
 assert.equal((await d.call('leader')).self, true)
 step('a write made right before a clean close survives into the next session')
 
+// 7 ── Ending the session closes every tab ───────────────────────────────
+const rejects = async (promise, pattern) => {
+  const error = await promise.then(() => null, (e) => e)
+  assert.ok(error, 'expected the call to fail')
+  assert.match(error.message, pattern)
+}
+const untilClosed = (tab) => tab.page.waitForFunction(() => window.api.closedReason() !== null, null, { timeout: 30_000 })
+const dataStores = async (tab) => (await tab.call('databases')).filter((name) => name.includes('e2e-db'))
+
+const e = await openTab('E')
+assert.equal((await e.call('list')).length, 1)
+assert.equal((await e.call('leader')).self, false)
+await e.call('shutdownAll') // from the follower
+await untilClosed(d)
+assert.equal(await d.call('closedReason'), 'shutdown')
+await rejects(d.call('list'), /ended from another tab/)
+assert.deepEqual((await e.call('heldLocks')).filter((name) => name.includes('e2e-db')), [])
+assert.equal((await dataStores(e)).length, 1)
+step('shutdownAll from one tab closes the database and the worker of every tab')
+
+const f = await openTab('F')
+assert.deepEqual(await f.call('localQuery', `SELECT id FROM scratch ORDER BY id`), [{ id: 1 }, { id: 2 }])
+assert.equal((await f.call('leader')).self, true)
+assert.equal(await f.call('closedReason'), null)
+step('the data is kept, and a tab opened afterwards uses it')
+
+// 8 ── Destroy deletes the data while another tab is open ────────────────
+const g = await openTab('G')
+assert.equal((await g.call('list')).length, 1)
+await g.call('destroy') // from the follower, while F has the database open
+await untilClosed(f)
+assert.equal(await f.call('closedReason'), 'shutdown')
+assert.deepEqual(await dataStores(g), [])
+step('destroy with another tab open deletes the IndexedDB database')
+
+const h = await openTab('H')
+assert.deepEqual(await h.call('list'), [])
+assert.equal((await h.call('leader')).self, true)
+step('a tab opened afterwards starts from an empty database')
+
+// 9 ── An interrupted destroy is finished before the next open ───────────
+await h.call('exec', `CREATE TABLE note (id int primary key, title text)`)
+assert.equal((await h.call('list')).length, 1)
+await h.call('close') // flush, so there is data on disk to delete
+await h.call('recordDestroy')
+await h.page.close()
+const i = await openTab('I')
+assert.deepEqual(await i.call('list'), [])
+assert.equal(await i.call('closedReason'), null)
+step('a destroy that was recorded but never carried out runs before the database is next opened')
+
 await browser.close()
 console.log('\nAll worker-mode e2e checks passed.')

@@ -15,14 +15,27 @@
  * `hello` or `leader` message) or behind the database (from its version mark)
  * retires: it gives up leadership if it has it, never takes it again, and
  * tells its tab that an upgrade is required. See protocol.ts.
+ *
+ * A session can also be ended for every tab at once (shutdownAll(), destroy()
+ * on the tab side). That raises the database's generation in its control
+ * record; every node of an earlier generation shuts down, and checks the
+ * record whenever it is granted the leader lock, so it cannot open the
+ * database again even if it never hears about it. See "Generations" in
+ * protocol.ts.
  */
 import type { TributaryHost } from './host.js';
 import {
   busChannelName, leaderLockName, nodeLockName, toWireError, isBehind, maxVersions, sameVersions,
-  DatabaseAheadError, LeaderChangedError, PROTOCOL_VERSION, UpgradeRequiredError,
-  type BusMessage, type ChannelLike, type LockManagerLike, type PortLike, type PortMessage, type PortRequest,
-  type Versions,
+  DatabaseAheadError, LeaderChangedError, PROTOCOL_VERSION, ShutdownError, ShutdownIncompleteError, UpgradeRequiredError,
+  type BusMessage, type ChannelLike, type CloseReason, type ControlRecord, type ControlStoreLike, type LockManagerLike,
+  type PortLike, type PortMessage, type PortRequest, type Versions,
 } from './protocol.js';
+
+/** How long shutdownAll() and destroy() wait for the leader lock unless told otherwise. */
+const DEFAULT_END_TIMEOUT_MS = 10_000;
+
+/** What a node found when it looked at the control record under the leader lock. */
+type Settled = { record: ControlRecord; error?: undefined } | { record: null; error: unknown };
 
 export interface NodeOptions {
   /** Identifies the database; nodes with the same name coordinate. */
@@ -36,6 +49,13 @@ export interface NodeOptions {
     emit: (name: string, payload: unknown, sticky: boolean, seq: number) => void,
     versions: Versions,
   ) => Promise<TributaryHost>;
+  /** Where the database's control record is kept. */
+  control: ControlStoreLike;
+  /**
+   * Delete the local data. Called only under the leader lock, with the
+   * database closed. Without it destroy() is refused.
+   */
+  destroy?: () => Promise<void>;
   /** Unique id for this node. Defaults to a random one. */
   id?: string;
   /** This build's versions. Defaults to the current protocol and app version 0. */
@@ -75,6 +95,18 @@ export class TributaryWorkerNode {
   private releaseLeader: (() => void) | null = null;
   /** Set once this node has retired: the versions its tab needs to reach. */
   private retiredFor: Versions | null = null;
+  /** The generation this node belongs to: what the control record said when it started. */
+  private gen = 0;
+  /** Set while our own tab's shutdownAll() or destroy() is being carried out. */
+  private ending: { id: number; destroy: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** A look at the control record that is under way. */
+  private checking: Promise<void> | null = null;
+  /** Our database being closed outside shutDown(); the leader lock is kept until it settles. */
+  private hostClosing: Promise<void> | null = null;
+  /** Why this node stopped, once it has. */
+  private closedFor: CloseReason | null = null;
+  /** Why this node could not start; every request is answered with it. */
+  private startError: unknown = null;
   private closed = false;
 
   constructor(options: NodeOptions) {
@@ -86,6 +118,19 @@ export class TributaryWorkerNode {
 
   async start(): Promise<void> {
     this.opts.port.addEventListener('message', (ev) => this.onPort(ev.data as PortRequest));
+    try {
+      this.gen = (await this.opts.control.read(this.opts.name)).generation;
+    } catch (e) {
+      // Without the control record we cannot know whether the database may be
+      // opened at all.
+      console.error('Tributary worker: could not read the control record:', e);
+      this.startError = e;
+      this.flushWaiting();
+      return;
+    }
+    if (this.closed || this.ending) return;
+    // Only now: a message is compared with our generation. Anything said
+    // before this point is caught by the check under the leader lock.
     this.bus.addEventListener('message', (ev) => this.onBus(ev.data));
 
     // Liveness lock first: the leader watches it to learn when we disappear,
@@ -93,27 +138,97 @@ export class TributaryWorkerNode {
     // until this node closes, retired or not.
     await new Promise<void>((acquired) => {
       void this.opts.locks.request(nodeLockName(this.opts.name, this.id), () => {
-        if (this.closed) return Promise.resolve();
         acquired();
+        if (this.closed) return Promise.resolve();
         return new Promise<void>((release) => (this.releaseLiveness = release));
       });
     });
+    if (this.closed) return;
     this.post({ k: 'hello', from: this.id });
-    // Resolves only if and when the lock is granted, which may be never.
+    this.requestLeaderLock();
+  }
+
+  /** Queue for the leader lock. Resolves only if and when it is granted, which may be never. */
+  private requestLeaderLock(): void {
     void this.opts.locks.request(leaderLockName(this.opts.name), () => {
       // A closed or retired node must not lead: hand the lock straight on
-      // without opening the database.
-      if (this.closed || this.retiredFor) return Promise.resolve();
-      return new Promise<void>((release) => {
-        this.releaseLeader = release;
-        this.becomeLeader();
-      });
+      // without opening the database. (A retired node that is ending a
+      // session still needs the lock, to know the database is closed.)
+      if (this.closed || (this.retiredFor && !this.ending)) return Promise.resolve();
+      return new Promise<void>((release) => void this.onLeaderLock(release));
     });
   }
 
-  async close(): Promise<void> {
+  /**
+   * We hold the leader lock, so no node has the database open. Before using
+   * it, bring it in line with the control record.
+   */
+  private async onLeaderLock(release: () => void): Promise<void> {
+    // Recorded at once, so that shutting down meanwhile lets go of the lock.
+    this.releaseLeader = release;
+    const settled = await this.settle();
+    if (this.closed) {
+      release();
+    } else if (this.ending) {
+      await this.finishEnd(settled);
+    } else if (this.retiredFor) {
+      this.releaseLeader = null;
+      release();
+    } else if (!settled.record) {
+      // The data is meant to be gone and is not. Opening it would undo the
+      // request; leave it for the next node to try.
+      console.error('Tributary worker: a pending deletion of the local data failed:', settled.error);
+      await this.shutDown('destroy-failed');
+    } else if (settled.record.generation !== this.gen) {
+      await this.shutDown('shutdown');
+    } else {
+      this.becomeLeader();
+    }
+  }
+
+  /**
+   * Under the leader lock: carry out a deletion that is pending, whoever asked
+   * for it and whatever our generation, and report the control record.
+   */
+  private async settle(): Promise<Settled> {
+    const { control, name, destroy } = this.opts;
+    try {
+      const record = await control.read(name);
+      if (!record.destroyPending) return { record };
+      if (!destroy) throw new Error('this worker was not given a destroy option');
+      await destroy();
+      return { record: await control.update(name, (current) => ({ ...current, destroyPending: false })) };
+    } catch (e) {
+      // Not knowing is treated like not deleted: the database stays closed.
+      return { record: null, error: e };
+    }
+  }
+
+  close(): Promise<void> {
+    return this.shutDown('closed');
+  }
+
+  /**
+   * Stop for good: close the database if we have it, let go of both locks and
+   * tell our tab why. For any reason but our own tab's request, whatever the
+   * tab is waiting for is failed first.
+   */
+  private async shutDown(reason: CloseReason): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.closedFor = reason;
+    if (this.ending) clearTimeout(this.ending.timer);
+    this.ending = null;
+    if (reason !== 'closed') {
+      const error = toWireError(new ShutdownError(reason));
+      const ids = [...this.inFlight, ...this.executing, ...this.waiting.map((req) => req.id)];
+      for (const id of ids) this.toTab({ k: 'res', id, ok: false, error });
+    }
+    this.inFlight.clear();
+    this.executing.clear();
+    this.waiting = [];
+    this.isLeader = false;
+    this.leaderId = null;
     const host = this.host;
     this.host = null;
     if (host) {
@@ -123,10 +238,116 @@ export class TributaryWorkerNode {
         // Host never came up; nothing to close.
       }
     }
+    // Never let go of the lock with the database still closing.
+    await this.hostClosing;
     this.bus.close();
     this.releaseLeader?.();
     this.releaseLiveness?.();
-    this.opts.port.postMessage({ k: 'closed' } satisfies PortMessage);
+    this.toTab({ k: 'closed', reason });
+  }
+
+  /**
+   * Our own tab asked to end the session for every tab on this database:
+   * raise the generation, tell the others, and answer once we have held the
+   * leader lock — the proof that nobody has the database open — and, for a
+   * destroy, deleted the data while holding it.
+   */
+  private async end(msg: Extract<PortRequest, { k: 'end' }>): Promise<void> {
+    const answer = (e: unknown) => this.toTab({ k: 'res', id: msg.id, ok: false, error: toWireError(e) });
+    if (this.closed || this.ending) {
+      // Most likely another tab ended the session a moment before ours asked.
+      const peer = this.closedFor && this.closedFor !== 'closed' ? this.closedFor : null;
+      return answer(peer ? new ShutdownError(peer) : new Error('Tributary worker is closed'));
+    }
+    // The tab side closes its connection as it asks, so a refusal closes ours.
+    const refuse = (e: unknown) => {
+      answer(e);
+      return this.shutDown('closed');
+    };
+    if (this.startError) return refuse(this.startError);
+    if (msg.destroy && !this.opts.destroy) {
+      return refuse(new Error('destroy() needs the worker to be served with a destroy option'));
+    }
+    // An older build may not know where a newer one keeps its data.
+    if (msg.destroy && this.retiredFor) return refuse(new UpgradeRequiredError());
+
+    const timer = setTimeout(() => void this.finishEnd('timeout'), msg.timeoutMs ?? DEFAULT_END_TIMEOUT_MS);
+    this.ending = { id: msg.id, destroy: msg.destroy, timer };
+    // The tab side has already failed whatever it was waiting for.
+    this.inFlight.clear();
+    this.executing.clear();
+    this.waiting = [];
+
+    let record: ControlRecord;
+    try {
+      record = await this.opts.control.update(this.opts.name, (current) => ({
+        generation: current.generation + 1,
+        destroyPending: current.destroyPending || msg.destroy,
+      }));
+    } catch (e) {
+      // Nothing was changed for anyone else, but this connection is over.
+      return refuse(e);
+    }
+    if (this.closed) return;
+    this.bus.postMessage({ k: 'shutdown', v: this.versions.protocol, gen: record.generation } satisfies BusMessage);
+
+    if (this.isLeader) {
+      // We already hold the lock: close the database, then settle as any
+      // node does on being granted it.
+      this.isLeader = false;
+      this.leaderId = null;
+      const host = this.host;
+      this.host = null;
+      this.hostClosing = (async () => {
+        try {
+          if (host) await (await host).close();
+        } catch {
+          // It never opened.
+        }
+      })();
+      await this.hostClosing;
+      await this.finishEnd(await this.settle());
+    } else {
+      // A request of our own, behind every node already waiting. Each of
+      // those is stale by now and passes the lock on without opening.
+      this.requestLeaderLock();
+    }
+  }
+
+  private async finishEnd(outcome: Settled | 'timeout'): Promise<void> {
+    const ending = this.ending;
+    if (!ending || this.closed) return;
+    let error: Error | null = null;
+    if (outcome === 'timeout') {
+      error = new ShutdownIncompleteError('timeout');
+    } else if (ending.destroy && !outcome.record) {
+      const cause = outcome.error;
+      error = new ShutdownIncompleteError('destroy-failed', cause instanceof Error ? cause.message : String(cause));
+    }
+    this.toTab(error
+      ? { k: 'res', id: ending.id, ok: false, error: toWireError(error) }
+      : { k: 'res', id: ending.id, ok: true, value: null });
+    await this.shutDown('closed');
+  }
+
+  /**
+   * Something suggests our generation may be over. The control record
+   * decides: if it has moved on, stop; if not, whoever disagreed is the stale
+   * one, so make sure it hears from us.
+   */
+  private recheck(): void {
+    if (this.checking || this.closed || this.ending) return;
+    this.checking = (async () => {
+      try {
+        const record = await this.opts.control.read(this.opts.name);
+        if (record.generation !== this.gen) await this.shutDown('shutdown');
+        else this.announce();
+      } catch (e) {
+        console.error('Tributary worker: could not read the control record:', e);
+      } finally {
+        this.checking = null;
+      }
+    })();
   }
 
   private toTab(message: PortMessage): void {
@@ -137,9 +358,10 @@ export class TributaryWorkerNode {
   private post(message: Unstamped): void {
     if (this.closed) return;
     const v = this.versions.protocol;
+    const gen = this.gen;
     const stamped = message.k === 'hello' || message.k === 'leader'
-      ? { ...message, v, app: this.versions.app }
-      : { ...message, v };
+      ? { ...message, v, gen, app: this.versions.app }
+      : { ...message, v, gen };
     this.bus.postMessage(stamped satisfies BusMessage);
   }
 
@@ -243,7 +465,10 @@ export class TributaryWorkerNode {
   }
 
   private dispatch(req: Extract<PortRequest, { k: 'req' }>): void {
-    if (this.retiredFor) {
+    if (this.startError || this.ending) {
+      const error = toWireError(this.startError ?? new Error('Tributary worker is closed'));
+      this.toTab({ k: 'res', id: req.id, ok: false, error });
+    } else if (this.retiredFor) {
       this.toTab({ k: 'res', id: req.id, ok: false, error: toWireError(new UpgradeRequiredError()) });
     } else if (this.isLeader) {
       this.executing.add(req.id);
@@ -263,6 +488,7 @@ export class TributaryWorkerNode {
   private onPort(msg: PortRequest): void {
     if (this.closed || !msg || typeof msg !== 'object') return;
     if (msg.k === 'req') this.dispatch(msg);
+    else if (msg.k === 'end') void this.end(msg);
     else if (msg.k === 'close') void this.close();
   }
 
@@ -282,12 +508,18 @@ export class TributaryWorkerNode {
   }
 
   private onBus(raw: unknown): void {
-    if (this.closed) return;
+    // A node ending a session has said its last word and waits only for the lock.
+    if (this.closed || this.ending) return;
     if (!raw || typeof raw !== 'object') {
       console.warn('Tributary worker: ignoring a malformed bus message');
       return;
     }
-    const envelope = raw as { k?: unknown; v?: unknown; app?: unknown };
+    const envelope = raw as { k?: unknown; v?: unknown; app?: unknown; gen?: unknown };
+    if (envelope.k === 'shutdown') {
+      // Frozen: obeyed whatever the sender's version, and by retired nodes.
+      this.recheck();
+      return;
+    }
     // A message with no version predates versioning: older than everything.
     const v = typeof envelope.v === 'number' ? envelope.v : 0;
     const versioned = envelope.k === 'hello' || envelope.k === 'leader';
@@ -323,7 +555,13 @@ export class TributaryWorkerNode {
       return;
     }
 
-    const msg = raw as BusMessage;
+    if (v === this.versions.protocol && typeof envelope.gen === 'number' && envelope.gen !== this.gen) {
+      // One of us is stale. Nothing from another generation is acted on.
+      this.recheck();
+      return;
+    }
+
+    const msg = raw as Exclude<BusMessage, { k: 'shutdown' }>;
     switch (msg.k) {
       case 'hello':
         // If the newcomer is behind us, this reply is how it finds out.

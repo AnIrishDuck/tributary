@@ -301,6 +301,56 @@ set of stream state.
 - `config` must be available in every tab, since any tab's worker may become
   leader.
 
+### Ending a session
+
+`remote.close()` disconnects one tab: another tab's worker takes the database
+over. Signing out, or deleting the local data, has to reach every tab instead:
+
+```ts
+await remote.shutdownAll()   // sign-out: every tab's worker closes; the data is kept
+await remote.destroy()       // the same, then delete the local data
+worker.terminate()
+
+// In every tab, for when another tab did it:
+remote.onClosed((reason) => {
+  worker.terminate()
+  window.location.reload()
+})
+```
+
+- `shutdownAll()` resolves once the database is closed in every tab. No worker
+  that was running then can open it again, including one in a tab that was
+  frozen and heard nothing: each database name has a **generation** number,
+  kept in a small IndexedDB database of its own (`tributary-control`), and a
+  worker compares its generation with that record before it opens the
+  database. `shutdownAll()` raises it.
+- `destroy()` needs the worker to say how to delete its data:
+
+  ```ts
+  serveTributaryWorker(create, {
+    destroy: ({ name }) => deleteIndexedDatabase(`/pglite/${name}`),
+  })
+  ```
+
+  `destroy` runs in whichever worker holds the leader lock, with the database
+  closed in every tab, so nothing can block or race the deletion. The request
+  is recorded first: if the tab that asked is closed before the data is gone,
+  the next worker to get the lock deletes it before opening anything.
+- Both reject with `ShutdownIncompleteError` when they could not finish:
+  `code` is `'timeout'` if another tab did not let go of the database in time
+  (default 10 s; pass `{ timeoutMs }`), or `'destroy-failed'` if the `destroy`
+  callback rejected. A failed deletion stays pending, and until it succeeds
+  no tab is given the database: a tab that tries gets
+  `onClosed('destroy-failed')`.
+- After either call, and after `onClosed`, the connection is finished. Every
+  further call rejects (`ShutdownError` in the tabs that did not ask). The
+  worker still holds the `config` it was started with, so terminate it.
+- A tab retired by a newer build (see below) obeys a shutdown and may call
+  `shutdownAll()`, but not `destroy()`.
+
+The worker also needs IndexedDB for the control record, whatever storage the
+database itself uses.
+
 ### Versions and upgrades
 
 After a deploy a user can have an old tab and a new tab open at once, and the
@@ -399,3 +449,6 @@ const tab = env.spawn({ name: 'db', config: null }, () => ({ db: new PGlite(), s
 await tab.remote.client.list()
 tab.kill() // simulate the tab closing
 ```
+
+`tab.deafen()` stops a tab's worker hearing the others, like a frozen tab, and
+`env.control` is the origin's control records.

@@ -25,7 +25,9 @@ node bench/worker-mode/e2e.mjs
 
 `e2e.mjs` opens several tabs on one encrypted database and checks sharing,
 cross-tab transactions, rollback when a tab dies mid-transaction, leader
-hand-over, and that a write made right before a clean close is persisted.
+hand-over, that a write made right before a clean close is persisted, and
+ending a session: `shutdownAll()` and `destroy()` with another tab open, and a
+destroy that was interrupted.
 
 If Playwright is installed outside the repo, point `NODE_PATH` at it.
 

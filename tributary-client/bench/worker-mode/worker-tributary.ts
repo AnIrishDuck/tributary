@@ -6,6 +6,7 @@
  */
 import { PGlite } from '@electric-sql/pglite'
 import { serveTributaryWorker } from '../../src/worker/serve'
+import { deleteIndexedDatabase } from '../../src/worker/control'
 import { FakeServer } from '../../src/fakeServer'
 import { TributaryClient } from '../../src/tributaryClient'
 import { makeDb } from './makeDb'
@@ -18,6 +19,8 @@ serveTributaryWorker<{ fs: string; key?: Uint8Array; durable?: boolean }>(
     return { db: makeDb({ ...config, name }), server }
   },
   {
+    // Both IndexedDB filesystems keep their data under this name.
+    destroy: ({ name }) => deleteIndexedDatabase(`/pglite/${name}`),
     companion(connection) {
       return connection.on<{ privateKey: string }>('bench.syncReplay', async ({ privateKey }) => {
         const db2 = new PGlite()

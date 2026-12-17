@@ -25,6 +25,9 @@ const remote = connectTributaryWorker(worker, {
 const leaderChanges: Array<{ self: boolean; at: number }> = []
 remote.onLeaderChange((info) => leaderChanges.push({ self: info.self, at: performance.now() }))
 
+let closedReason: string | null = null
+remote.onClosed((reason) => (closedReason = reason))
+
 const stream = async () => (await remote.client.get('bench', streamId)) ?? (await remote.client.addWriteKey('bench', privateKey))
 
 ;(window as any).api = {
@@ -68,5 +71,24 @@ const stream = async () => (await remote.client.get('bench', streamId)) ?? (awai
     await ready
   },
   close: () => remote.close(),
+  shutdownAll: () => remote.shutdownAll(),
+  destroy: () => remote.destroy(),
+  /** Why this tab's worker stopped without being asked, if it has. */
+  closedReason: () => closedReason,
+  heldLocks: async () => (await navigator.locks.query()).held!.map((lock) => lock.name),
+  databases: async () => (await indexedDB.databases()).map((db) => db.name),
+  /** What destroy() records before doing anything else — as if its tab then died. */
+  recordDestroy: () => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('tributary-control', 1)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('databases', 'readwrite')
+      const store = tx.objectStore('databases')
+      const get = store.get('e2e-db')
+      get.onsuccess = () => store.put({ generation: get.result.generation + 1, destroyPending: true }, 'e2e-db')
+      tx.oncomplete = () => { open.result.close(); resolve() }
+      tx.onerror = () => reject(tx.error)
+    }
+  }),
 }
 ;(window as any).ready = true

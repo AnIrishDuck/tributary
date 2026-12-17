@@ -13,8 +13,8 @@ import type { ObjectBlobMetadata } from '../server.js';
 import type { StreamStorageEstimate } from '../storage.js';
 import { SyncRequiredError, type SyncError, type SyncStatus } from '../tributaryStream.js';
 import {
-  LeaderChangedError, UpgradeRequiredError,
-  type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type SyncAttachState, type Versions, type WireError,
+  LeaderChangedError, ShutdownError, ShutdownIncompleteError, UpgradeRequiredError,
+  type CloseReason, type PortLike, type PortMessage, type PortRequest, type StreamDescriptor, type SyncAttachState, type Versions, type WireError,
   type WireSyncStatus,
 } from './protocol.js';
 import type { SyncControl, TributaryConnection } from './connection.js';
@@ -28,6 +28,12 @@ function reviveError(wire: WireError): Error {
     error = new LeaderChangedError();
   } else if (wire.name === 'UpgradeRequiredError') {
     error = new UpgradeRequiredError();
+  } else if (wire.name === 'ShutdownError') {
+    error = new ShutdownError();
+    error.message = wire.message;
+  } else if (wire.name === 'ShutdownIncompleteError') {
+    error = new ShutdownIncompleteError(wire.code === 'destroy-failed' ? 'destroy-failed' : 'timeout');
+    error.message = wire.message;
   } else {
     error = new Error(wire.message);
     error.name = wire.name;
@@ -357,6 +363,9 @@ export class RemoteTributary implements TributaryConnection {
   private closed = false;
   private closedPromise: Promise<void> | null = null;
   private resolveClosed: (() => void) | null = null;
+  /** Set when the worker stopped without this tab asking it to. */
+  private shutDownFor: Exclude<CloseReason, 'closed'> | null = null;
+  private closedListeners = new Set<(reason: Exclude<CloseReason, 'closed'>) => void>();
 
   constructor(private port: PortLike) {
     this.client = new RemoteTributaryClient((method, ...args) => this.call(method, ...args));
@@ -396,7 +405,19 @@ export class RemoteTributary implements TributaryConnection {
       this.upgrade = { protocol: msg.protocol, app: msg.app };
       for (const fn of this.upgradeListeners) fn(this.upgrade);
     } else if (msg.k === 'closed') {
-      this.resolveClosed?.();
+      if (this.closed) {
+        this.resolveClosed?.();
+        return;
+      }
+      // Not our doing: the session was ended from another tab.
+      const reason = msg.reason === 'destroy-failed' ? 'destroy-failed' : 'shutdown';
+      this.closed = true;
+      this.shutDownFor = reason;
+      this.closedPromise = Promise.resolve();
+      const error = new ShutdownError(reason);
+      for (const pending of this.pending.values()) pending.reject(error);
+      this.pending.clear();
+      for (const fn of this.closedListeners) fn(reason);
     } else if (msg.k === 'leader') {
       const replaced = this.currentLeader !== null && this.currentLeader.id !== msg.id;
       this.currentLeader = { id: msg.id, self: msg.self };
@@ -449,6 +470,7 @@ export class RemoteTributary implements TributaryConnection {
   }
 
   private send(method: string, args: unknown[]): Promise<any> {
+    if (this.shutDownFor) return Promise.reject(new ShutdownError(this.shutDownFor));
     if (this.closed) return Promise.reject(new Error('Tributary worker connection is closed'));
     if (this.upgrade) return Promise.reject(new UpgradeRequiredError());
     const id = this.nextId++;
@@ -517,6 +539,66 @@ export class RemoteTributary implements TributaryConnection {
     this.upgradeListeners.add(listener);
     if (this.upgrade) listener(this.upgrade);
     return () => this.upgradeListeners.delete(listener);
+  }
+
+  /**
+   * Called once if this tab's worker stops without this tab having asked:
+   * another tab called shutdownAll() or destroy() (`shutdown`), or a pending
+   * deletion of the local data could not be carried out (`destroy-failed`).
+   * Called immediately if that has already happened. From then on every call
+   * rejects with ShutdownError; terminate the Worker and reload the tab.
+   */
+  onClosed(listener: (reason: Exclude<CloseReason, 'closed'>) => void): () => void {
+    this.closedListeners.add(listener);
+    if (this.shutDownFor) listener(this.shutDownFor);
+    return () => this.closedListeners.delete(listener);
+  }
+
+  /**
+   * End the session for every tab on this database, this one included — for
+   * signing out. Every tab's worker closes; the others learn of it through
+   * onClosed(). Resolves once the database is known to be closed everywhere,
+   * and no worker that was running can open it again. The data is kept.
+   *
+   * Rejects with ShutdownIncompleteError if that could not be confirmed
+   * within `timeoutMs` (default 10 s), which means another tab is not
+   * responding. Either way this connection is closed afterwards; terminate
+   * the Worker.
+   */
+  shutdownAll(options: { timeoutMs?: number } = {}): Promise<void> {
+    return this.end(false, options.timeoutMs);
+  }
+
+  /**
+   * shutdownAll(), and delete the local data: the worker's `destroy` option
+   * runs once the database is closed everywhere. Resolves only when the data
+   * is gone.
+   *
+   * Rejects with ShutdownIncompleteError if it is not. The deletion then
+   * stays pending, and is carried out before the database can next be opened
+   * by anyone, so the data is never used again in the meantime.
+   */
+  destroy(options: { timeoutMs?: number } = {}): Promise<void> {
+    return this.end(true, options.timeoutMs);
+  }
+
+  private async end(destroy: boolean, timeoutMs: number | undefined): Promise<void> {
+    if (this.shutDownFor) throw new ShutdownError(this.shutDownFor);
+    if (this.closed) throw new Error('Tributary worker connection is closed');
+    this.closed = true;
+    const closed = (this.closedPromise = new Promise<void>((resolve) => (this.resolveClosed = resolve)));
+    const error = new Error('Tributary worker connection is closed');
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+    const id = this.nextId++;
+    const answered = new Promise<unknown>((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    this.port.postMessage({ k: 'end', id, destroy, timeoutMs } satisfies PortRequest);
+    try {
+      await answered;
+    } finally {
+      // The worker closes whatever the answer was.
+      await closed;
+    }
   }
 
   /**

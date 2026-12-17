@@ -1,7 +1,7 @@
 // Worker mode: the full tab → node → leader → host path, using real PGlite and
 // FakeServer with in-memory stand-ins for ports, BroadcastChannel and Web Locks.
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -9,6 +9,7 @@ import nacl from 'tweetnacl';
 import * as base64url from 'urlsafe-base64';
 import {
   AUTH_REFRESH_EVENT, DatabaseAheadError, FakeServer, FakeWorkerEnvironment, LeaderChangedError, PROTOCOL_VERSION,
+  ShutdownError, ShutdownIncompleteError,
   SYNC_PROGRESS_EVENT, SYNC_STATUS_EVENT, SyncRequiredError, TributaryClient, TributaryHost, UpgradeRequiredError,
   migrate, readVersionMark, serveTributaryWorker,
   type BusMessage, type FakeTab, type Versions, type Migration, type ServeOptions, type SyncProgress, type SyncState, type SyncTuning,
@@ -1328,10 +1329,10 @@ describe('worker mode', () => {
         const bus = env.openBus('db');
         const heard: any[] = [];
         bus.addEventListener('message', (ev) => heard.push(ev.data));
-        return { openTab, bus, heard };
+        return { env, openTab, bus, heard };
       }
 
-      it('every message carries the protocol version, and hello and leader the app version', async () => {
+      it('every message carries the protocol version and generation, and hello and leader the app version', async () => {
         const { openTab, heard } = pair();
         const a = openTab();
         const b = openTab();
@@ -1341,6 +1342,7 @@ describe('worker mode', () => {
 
         expect(new Set(heard.map((m) => m.k))).toEqual(new Set(['hello', 'leader', 'req', 'res', 'event']));
         expect(heard.every((m) => m.v === PROTOCOL_VERSION)).toBe(true);
+        expect(heard.every((m) => m.gen === 0)).toBe(true);
         expect(heard.filter((m) => m.k === 'hello' || m.k === 'leader').every((m) => m.app === 0)).toBe(true);
         expect(heard.filter((m) => m.k === 'event').every((m) => m.from === 'tab-1')).toBe(true);
       });
@@ -1366,9 +1368,29 @@ describe('worker mode', () => {
         const { openTab, bus } = pair();
         const a = openTab();
         await a.remote.client.list();
-        bus.postMessage({ k: 'quorum-vote', v: 2, term: 4 });
+        bus.postMessage({ k: 'quorum-vote', v: PROTOCOL_VERSION + 1, term: 4 });
         await waitFor(() => a.upgrades.length === 1, 'the tab to retire');
-        expect(a.upgrades).toEqual([{ protocol: 2, app: 0 }]);
+        expect(a.upgrades).toEqual([{ protocol: PROTOCOL_VERSION + 1, app: 0 }]);
+      });
+
+      it('a shutdown from the future is obeyed once the control record agrees, without retiring', async () => {
+        const { env, openTab, bus } = pair();
+        const a = openTab();
+        await a.remote.client.list();
+        const closed: string[] = [];
+        a.remote.onClosed((reason) => closed.push(reason));
+
+        // Nobody raised the generation: the message alone changes nothing.
+        bus.postMessage({ k: 'shutdown', v: 7, gen: 1, extra: { not: 'understood' } });
+        await pause(30);
+        expect(closed).toEqual([]);
+        expect(await a.remote.client.list()).toEqual([]);
+
+        await env.control.update('db', (r) => ({ ...r, generation: r.generation + 1 }));
+        bus.postMessage({ k: 'shutdown', v: 7, gen: 1 });
+        await waitFor(() => closed.length === 1, 'the tab to shut down');
+        expect(closed).toEqual(['shutdown']);
+        expect(a.upgrades).toEqual([]);
       });
 
       it('a hello from the future is read for its versions and nothing else', async () => {
@@ -1393,7 +1415,7 @@ describe('worker mode', () => {
         // Code from before versioning: no `v` at all.
         bus.postMessage({ k: 'req', from: 'ghost', to: 'tab-1', id: 1, method: 'client.list', args: [] });
         await waitFor(() => heard.length > 0, 'an answer');
-        expect(heard).toEqual([{ k: 'leader', v: PROTOCOL_VERSION, app: 0, id: 'tab-1' }]);
+        expect(heard).toEqual([{ k: 'leader', v: PROTOCOL_VERSION, gen: 0, app: 0, id: 'tab-1' }]);
         expect(a.upgrades).toEqual([]);
         expect(await a.remote.client.list()).toEqual([]);
       });
@@ -1441,6 +1463,405 @@ describe('worker mode', () => {
         expect(() => serveTributaryWorker(() => ({ db: new PGlite(), server: new FakeServer() }), { appVersion: bad }, env))
           .toThrow('appVersion');
       }
+    });
+  });
+  describe('ending a session', () => {
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const waitLong = async (check: () => boolean, what: string) => {
+      for (let i = 0; i < 3000; i++) {
+        if (check()) return;
+        await pause(5);
+      }
+      throw new Error(`timed out waiting for ${what}`);
+    };
+
+    let dirs: string[] = [];
+    let onDevice: FakeTab[] = [];
+
+    afterEach(async () => {
+      await Promise.all(onDevice.map((tab) => Promise.race([tab.remote.close().catch(() => {}), pause(2000)])));
+      onDevice = [];
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+      dirs = [];
+    });
+
+    /**
+     * One site on one device, with its database on disk. `log` records, in
+     * order, every time a tab's worker opens the database and every time one
+     * deletes it; `live` holds the tabs whose worker has it open right now.
+     */
+    function device(options: { destroy?: boolean; server?: FakeServer } = {}) {
+      const env = new FakeWorkerEnvironment();
+      const dir = mkdtempSync(join(tmpdir(), 'tributary-session-'));
+      dirs.push(dir);
+      const server = options.server ?? new FakeServer();
+      const log: string[] = [];
+      const live = new Set<string>();
+      const state = { blocked: false, destroyedWhileOpen: false };
+      let n = 0;
+      const open = (label = `tab-${n + 1}`, build: { app?: number } = {}) => {
+        n++;
+        const tab = env.spawn({ name: 'db', config: null }, () => {
+          log.push(`open ${label}`);
+          const db = new PGlite(dir);
+          live.add(label);
+          const close = db.close.bind(db);
+          db.close = async () => {
+            await close();
+            live.delete(label);
+          };
+          return { db, server, sync: FAST };
+        }, {
+          appVersion: build.app,
+          destroy: options.destroy === false ? undefined : async () => {
+            log.push(`destroy ${label}`);
+            if (live.size > 0) state.destroyedWhileOpen = true;
+            if (state.blocked) throw new Error('still open elsewhere');
+            rmSync(dir, { recursive: true, force: true });
+            mkdirSync(dir);
+          },
+        });
+        tabs.push(tab);
+        onDevice.push(tab);
+        const closed: string[] = [];
+        tab.remote.onClosed((reason) => closed.push(reason));
+        return { ...tab, label, closed };
+      };
+      return { env, open, log, live, state, record: () => env.control.read('db') };
+    }
+
+    /** Put one row where a later leader can look for it. */
+    async function writeRow(tab: FakeTab, key = newKey()) {
+      const local = (await tab.remote.client.addWriteKey('app', key.privateKey)).local();
+      await local.exec('CREATE TABLE t (id int)');
+      await local.query('INSERT INTO t VALUES ($1)', [7]);
+      return key;
+    }
+
+    describe('shutdownAll', () => {
+      it('from a follower: closes every tab, and the database before it resolves', async () => {
+        const { open, log, live, record } = device();
+        const a = open('a');
+        const b = open('b');
+        const c = open('c');
+        const key = await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        expect(await c.remote.client.list()).toHaveLength(1);
+        expect([...live]).toEqual(['a']);
+
+        await b.remote.shutdownAll();
+
+        expect([...live]).toEqual([]);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+        await waitLong(() => a.closed.length > 0 && c.closed.length > 0, 'the other tabs to be told');
+        expect(a.closed).toEqual(['shutdown']);
+        expect(c.closed).toEqual(['shutdown']);
+        // The tab that asked is not told what it already knows.
+        expect(b.closed).toEqual([]);
+        await expect(a.remote.client.list()).rejects.toBeInstanceOf(ShutdownError);
+        await expect(c.remote.client.list()).rejects.toBeInstanceOf(ShutdownError);
+        await expect(b.remote.client.list()).rejects.toThrow(/closed/);
+        // Nobody took the database over.
+        await pause(50);
+        expect(log).toEqual(['open a']);
+        expect([...live]).toEqual([]);
+
+        // The data was kept: a tab opened afterwards finds it.
+        const d = open('d');
+        const local = (await d.remote.client.get('app', key.id))!.local();
+        expect((await local.query('SELECT id FROM t')).rows).toEqual([{ id: 7 }]);
+        expect(log).toEqual(['open a', 'open d']);
+        expect(d.closed).toEqual([]);
+      });
+
+      it('from the leader: closes its own database and every other tab', async () => {
+        const { open, log, live } = device();
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+
+        await a.remote.shutdownAll();
+
+        expect([...live]).toEqual([]);
+        await waitLong(() => b.closed.length > 0, 'the follower to be told');
+        expect(b.closed).toEqual(['shutdown']);
+        await pause(50);
+        expect(log).toEqual(['open a']);
+        // Closing again afterwards is harmless.
+        await a.remote.close();
+        await b.remote.close();
+      });
+
+      it('fails a call another tab has in flight with ShutdownError', async () => {
+        /** Writes take a while to reach the server. */
+        class SlowServer extends FakeServer {
+          slow = false;
+          override async storeBlob(...args: Parameters<FakeServer['storeBlob']>) {
+            if (this.slow) await pause(300);
+            return super.storeBlob(...args);
+          }
+        }
+        const server = new SlowServer();
+        const { open, live } = device({ server });
+        const a = open('a');
+        const b = open('b');
+        const c = open('c');
+        const key = newKey();
+        const stream = await c.remote.client.addWriteKey('app', key.privateKey);
+        await stream.exec('CREATE TABLE note (id int)');
+        expect(await b.remote.client.list()).toHaveLength(1);
+        expect(a.remote.leader?.self).toBe(true);
+        server.slow = true;
+        const write = stream.exec('INSERT INTO note VALUES (1)');
+        write.catch(() => {});
+        await pause(50);
+
+        await b.remote.shutdownAll();
+        // The tab that was waiting is told at once; whether the write reached
+        // the server is for it to find out after reloading.
+        await expect(write).rejects.toBeInstanceOf(ShutdownError);
+        expect([...live]).toEqual([]);
+      });
+
+      it('a tab that hears nothing cannot open the database when the lock reaches it', async () => {
+        const { open, log, live } = device();
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        b.deafen();
+
+        await a.remote.shutdownAll();
+
+        // Tab b was next in line for the leader lock and never got the message.
+        await waitLong(() => b.closed.length > 0, 'the deaf tab to find out');
+        expect(b.closed).toEqual(['shutdown']);
+        await expect(b.remote.client.list()).rejects.toBeInstanceOf(ShutdownError);
+        expect(log).toEqual(['open a']);
+        expect([...live]).toEqual([]);
+      });
+
+      it('says so when a leader that hears nothing keeps the database open', async () => {
+        const { open, live } = device();
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        a.deafen();
+
+        const error = await b.remote.shutdownAll({ timeoutMs: 100 }).catch((e) => e);
+        expect(error).toBeInstanceOf(ShutdownIncompleteError);
+        expect(error.code).toBe('timeout');
+        expect([...live]).toEqual(['a']);
+        // The tab that asked is closed all the same.
+        await expect(b.remote.client.list()).rejects.toThrow(/closed/);
+      });
+
+      it('a tab that read the record just before it changed is turned away by the new leader', async () => {
+        const { env, open, log } = device();
+        const a = open('a');
+        await writeRow(a);
+
+        // Tab n starts, reads generation 0, and stalls before joining.
+        const read = env.control.read;
+        let stall: (() => void) | null = null;
+        env.control.read = async (name) => {
+          const record = await read(name);
+          await new Promise<void>((resume) => (stall = resume));
+          return record;
+        };
+        const n = open('n');
+        await waitLong(() => stall !== null, 'tab n to read the record');
+        env.control.read = read;
+        const early = n.remote.client.list();
+        early.catch(() => {});
+
+        // Meanwhile the session ends and a tab of the next generation leads.
+        await a.remote.shutdownAll();
+        const d = open('d');
+        expect(await d.remote.client.list()).toHaveLength(1);
+
+        stall!();
+        await waitLong(() => n.closed.length > 0, 'the stale tab to be shut down');
+        expect(n.closed).toEqual(['shutdown']);
+        await expect(early).rejects.toBeInstanceOf(ShutdownError);
+        // The current leader is unaffected.
+        expect(await d.remote.client.list()).toHaveLength(1);
+        expect(d.closed).toEqual([]);
+        expect(log).toEqual(['open a', 'open d']);
+      });
+
+      it('two tabs ending the session at once both succeed', async () => {
+        const { open, live, record } = device();
+        const a = open('a');
+        const b = open('b');
+        const c = open('c');
+        await writeRow(a);
+        expect(await c.remote.client.list()).toHaveLength(1);
+        expect(await b.remote.client.list()).toHaveLength(1);
+
+        await Promise.all([b.remote.shutdownAll(), c.remote.shutdownAll()]);
+        expect([...live]).toEqual([]);
+        expect((await record()).generation).toBe(2);
+        await waitLong(() => a.closed.length > 0, 'the leader to be told');
+      });
+
+      it('shuts down a tab retired by a newer build, and a retired tab can end the session', async () => {
+        const { open, live } = device();
+        const old = open('old', { app: 0 });
+        await writeRow(old);
+        const newer = open('new', { app: 1 });
+        await waitLong(() => !!newer.remote.leader?.self, 'the newer tab to lead');
+        expect(old.remote.upgradeRequired).not.toBeNull();
+
+        const older = open('older', { app: 0 });
+        await waitLong(() => older.remote.upgradeRequired !== null, 'the second old tab to retire');
+
+        // A retired tab signs out: the newer tab's database is closed too.
+        await older.remote.shutdownAll();
+        expect([...live]).toEqual([]);
+        await waitLong(() => old.closed.length > 0 && newer.closed.length > 0, 'both other tabs to be told');
+        expect(old.closed).toEqual(['shutdown']);
+        expect(newer.closed).toEqual(['shutdown']);
+      });
+    });
+
+    describe('destroy', () => {
+      it('from a follower: deletes the data once, with the database closed everywhere', async () => {
+        const { open, log, live, state, record } = device();
+        const a = open('a');
+        const b = open('b');
+        const c = open('c');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        expect(await c.remote.client.list()).toHaveLength(1);
+
+        await b.remote.destroy();
+
+        expect(log.filter((entry) => entry.startsWith('destroy'))).toHaveLength(1);
+        expect(log[0]).toBe('open a');
+        expect(state.destroyedWhileOpen).toBe(false);
+        expect([...live]).toEqual([]);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+        await waitLong(() => a.closed.length > 0 && c.closed.length > 0, 'the other tabs to be told');
+        expect(a.closed).toEqual(['shutdown']);
+        expect(c.closed).toEqual(['shutdown']);
+        await pause(50);
+        expect(log).toHaveLength(2);
+
+        // A tab opened afterwards starts from nothing.
+        const d = open('d');
+        expect(await d.remote.client.list()).toEqual([]);
+        expect(log).toHaveLength(3);
+        expect(log[2]).toBe('open d');
+      });
+
+      it('from the leader: closes its database, then deletes it', async () => {
+        const { open, log, state, record } = device();
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+
+        await a.remote.destroy();
+
+        expect(log).toEqual(['open a', 'destroy a']);
+        expect(state.destroyedWhileOpen).toBe(false);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+        await waitLong(() => b.closed.length > 0, 'the follower to be told');
+        const d = open('d');
+        expect(await d.remote.client.list()).toEqual([]);
+      });
+
+      it('interrupted after it was recorded: the next tab to open deletes before opening', async () => {
+        const { env, open, log, record } = device();
+        const a = open('a');
+        await writeRow(a);
+        // The tab that asked recorded the request and died before doing more.
+        await a.remote.close();
+        await env.control.update('db', (r) => ({ generation: r.generation + 1, destroyPending: true }));
+
+        const d = open('d');
+        expect(await d.remote.client.list()).toEqual([]);
+        expect(log).toEqual(['open a', 'destroy d', 'open d']);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+        expect(d.closed).toEqual([]);
+      });
+
+      it('interrupted after it was recorded: a surviving stale tab deletes, and does not open', async () => {
+        const { env, open, log, live, record } = device();
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        await env.control.update('db', (r) => ({ generation: r.generation + 1, destroyPending: true }));
+        // The leader's tab goes away; nobody was ever told anything.
+        a.kill();
+        live.delete('a');
+
+        await waitLong(() => b.closed.length > 0, 'the surviving tab to shut down');
+        expect(b.closed).toEqual(['shutdown']);
+        expect(log).toEqual(['open a', 'destroy b']);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+      });
+
+      it('that cannot delete says so, stays pending, and nobody opens the database until it succeeds', async () => {
+        const { open, log, live, state, record } = device();
+        const a = open('a');
+        const b = open('b');
+        const key = await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+        state.blocked = true;
+
+        const error = await b.remote.destroy().catch((e) => e);
+        expect(error).toBeInstanceOf(ShutdownIncompleteError);
+        expect(error.code).toBe('destroy-failed');
+        expect(error.message).toMatch(/still open elsewhere/);
+        expect(await record()).toEqual({ generation: 1, destroyPending: true });
+        expect([...live]).toEqual([]);
+
+        // A tab opened now tries again, fails, and is refused the database.
+        const d = open('d');
+        await waitLong(() => d.closed.length > 0, 'the new tab to be refused');
+        expect(d.closed).toEqual(['destroy-failed']);
+        await expect(d.remote.client.list()).rejects.toBeInstanceOf(ShutdownError);
+        expect(log.filter((entry) => entry.startsWith('open'))).toEqual(['open a']);
+
+        // Once the obstacle is gone the next tab deletes, then opens.
+        state.blocked = false;
+        const e = open('e');
+        expect(await e.remote.client.list()).toEqual([]);
+        expect(await e.remote.client.get('app', key.id)).toBeUndefined();
+        expect(log.slice(-2)).toEqual(['destroy e', 'open e']);
+        expect(await record()).toEqual({ generation: 1, destroyPending: false });
+      });
+
+      it('is refused when the worker was served without a destroy option, and changes nothing for others', async () => {
+        const { open, live, record } = device({ destroy: false });
+        const a = open('a');
+        const b = open('b');
+        await writeRow(a);
+        expect(await b.remote.client.list()).toHaveLength(1);
+
+        await expect(b.remote.destroy()).rejects.toThrow(/destroy option/);
+        expect(await record()).toEqual({ generation: 0, destroyPending: false });
+        expect([...live]).toEqual(['a']);
+        expect(await a.remote.client.list()).toHaveLength(1);
+        expect(a.closed).toEqual([]);
+      });
+
+      it('is refused on a tab retired by a newer build', async () => {
+        const { open, record } = device();
+        const old = open('old', { app: 0 });
+        await writeRow(old);
+        const newer = open('new', { app: 1 });
+        await waitLong(() => !!newer.remote.leader?.self, 'the newer tab to lead');
+
+        await expect(old.remote.destroy()).rejects.toBeInstanceOf(UpgradeRequiredError);
+        expect(await record()).toEqual({ generation: 0, destroyPending: false });
+        expect(await newer.remote.client.list()).toHaveLength(1);
+      });
     });
   });
 });
