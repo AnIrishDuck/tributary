@@ -135,7 +135,8 @@ const NoteListPage: React.FC = () => {
         syncProgress={librarySyncStatus ? {
           currentIndex: librarySyncStatus.currentIndex,
           finalIndex: librarySyncStatus.finalIndex,
-          synced: false
+          synced: false,
+          isSyncing: librarySyncStatus.isSyncing
         } : { currentIndex: 0, finalIndex: 0, synced: false }}
       />
     )
@@ -172,7 +173,8 @@ const NoteListPage: React.FC = () => {
       syncProgress={librarySyncStatus ? {
         currentIndex: librarySyncStatus.currentIndex,
         finalIndex: librarySyncStatus.finalIndex,
-        synced: librarySyncStatus.synced
+        synced: librarySyncStatus.synced,
+        isSyncing: librarySyncStatus.isSyncing
       } : null}
     />
   )

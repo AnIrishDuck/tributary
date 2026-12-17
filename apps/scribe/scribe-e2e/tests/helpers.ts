@@ -255,3 +255,15 @@ export async function navigate(page: Page, url: string): Promise<void> {
 export function libraryUrlOf(page: Page): string {
   return page.url().replace(/(#\/(?:pk|n)\/[^/]+\/).*$/, '$1')
 }
+
+/**
+ * Delays every block fetch a device makes by `ms`, so that a sync which takes
+ * several fetches lasts long enough for a test to see what the UI shows
+ * meanwhile.
+ */
+export async function slowSync(page: Page, ms: number): Promise<void> {
+  await page.context().route(/\/functions\/v1\/stream\/[^/]+\/blobs/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    await route.continue().catch(() => {}) // the page may have gone away meanwhile
+  })
+}

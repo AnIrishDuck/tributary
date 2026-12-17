@@ -758,7 +758,8 @@ const SlugViewPage: React.FC = () => {
         syncProgress={libStatus ? {
           currentIndex: libStatus.currentIndex,
           finalIndex: libStatus.finalIndex,
-          synced: libStatus.synced
+          synced: libStatus.synced,
+          isSyncing: libStatus.isSyncing
         } : null}
       />
     )

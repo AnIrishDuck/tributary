@@ -27,7 +27,12 @@ interface NoteListViewProps {
   // Root view props
   libraryName?: string | null
   libraryUuid?: string | null
-  syncProgress?: { currentIndex: number; finalIndex: number; synced: boolean } | null
+  /**
+   * `synced` says the library has completed a sync at least once (its content
+   * is safe to show and edit); `isSyncing` says blocks are being fetched right
+   * now, which also happens later when a synced library catches up.
+   */
+  syncProgress?: { currentIndex: number; finalIndex: number; synced: boolean; isSyncing?: boolean } | null
 
   // Collection view props
   collection?: CollectionSlug
@@ -127,7 +132,9 @@ const NoteListView: React.FC<NoteListViewProps> = ({
     return () => setFloatingAction(null)
   }, [routeCtx, slugPath, setFloatingAction])
 
-  const showSyncProgress = syncProgress && !syncProgress.synced
+  // Shown for the first sync and for any later catch-up: `synced` stays true
+  // once a library has synced, so it cannot tell us that more is arriving.
+  const showSyncProgress = syncProgress && (!syncProgress.synced || !!syncProgress.isSyncing)
 
   // Determine which collection id to use for draft queries
   const collectionId = collection?.collection_uuid ?? null

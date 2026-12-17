@@ -398,7 +398,8 @@ const HomePage: React.FC = () => {
                     const libStatus = syncStatus[library.libraryId]
                     const displayIdShort = `pk/${library.libraryId.substring(0, 10)}...`
                     const displayIdFull = `pk/${library.libraryId.substring(0, 16)}...`
-                    const isSyncing = libStatus != null && !libStatus.synced
+                    // First sync, or a synced library catching up on new blocks
+                    const isSyncing = libStatus != null && (!libStatus.synced || libStatus.isSyncing)
                     const hasSynced = libStatus?.lastSyncedAt != null
 
                     // Use named route when the slug is unique, otherwise fall back to pk route
