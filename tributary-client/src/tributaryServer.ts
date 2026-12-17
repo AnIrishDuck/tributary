@@ -29,11 +29,27 @@ function mapRawBlob(blob: {
   };
 }
 
+/**
+ * The server rejected our credentials (401), and refreshing the token did not
+ * help: there was no refresher, it produced no token, or the new token was
+ * rejected too.
+ */
+export class UnauthorizedError extends Error {
+  readonly status = 401;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnauthorizedError';
+  }
+}
+
 export class TributaryServer implements Server {
   private baseUrl: string;
   private authKey?: string;
   private writeAuthToken?: string;
   private authTokenRefresher?: () => Promise<string | undefined>;
+  /** The refresh in flight, shared by every request that got a 401 meanwhile. */
+  private pendingRefresh?: Promise<string | undefined>;
 
   /**
    * @param baseUrl The functions root URL (e.g. https://xxx.supabase.co/functions/v1).
@@ -71,6 +87,62 @@ export class TributaryServer implements Server {
     return undefined;
   }
 
+  /** Ask the refresher for a new token, once for all requests waiting on it. */
+  private refreshAuthToken(): Promise<string | undefined> {
+    if (!this.pendingRefresh) {
+      const refresher = this.authTokenRefresher!;
+      this.pendingRefresh = (async () => {
+        try {
+          const token = await refresher();
+          if (token) this.writeAuthToken = token;
+          return token;
+        } finally {
+          this.pendingRefresh = undefined;
+        }
+      })();
+    }
+    return this.pendingRefresh;
+  }
+
+  /**
+   * Every request to the server goes through here. Sends the current
+   * credentials; on a 401, gets a fresh token and retries once. A 401 that
+   * survives that is thrown as UnauthorizedError.
+   *
+   * @param what Names the operation in the error, e.g. "store blob".
+   */
+  private async authedFetch(
+    what: string,
+    url: string,
+    init: { method?: string; headers?: Record<string, string>; body?: BodyInit } = {}
+  ): Promise<Response> {
+    const send = (authHeader: string | undefined) => fetch(url, {
+      ...init,
+      headers: authHeader ? { ...init.headers, Authorization: authHeader } : init.headers,
+    });
+
+    const sentWith = this.getAuthHeader();
+    const response = await send(sentWith);
+    if (response.status !== 401) return response;
+
+    // The token may have been replaced while this request was in flight
+    // (another request's refresh, or setWriteAuthToken). If not, refresh it.
+    let refreshed = this.getAuthHeader() !== sentWith;
+    if (!refreshed && this.authTokenRefresher) {
+      refreshed = !!(await this.refreshAuthToken());
+    }
+    if (!refreshed) {
+      throw new UnauthorizedError(`Failed to ${what}: 401 Unauthorized`);
+    }
+
+    await response.body?.cancel();
+    const retry = await send(this.getAuthHeader());
+    if (retry.status === 401) {
+      throw new UnauthorizedError(`Failed to ${what}: 401 Unauthorized after token refresh`);
+    }
+    return retry;
+  }
+
   async storeBlob(
     pubkey: string,
     data: Uint8Array,
@@ -79,36 +151,6 @@ export class TributaryServer implements Server {
     signature: string,
     sequenceNumber: number
   ): Promise<boolean> {
-    const result = await this.storeBlobOnce(pubkey, data, hash, priorHash, signature, sequenceNumber);
-
-    // On 401, try refreshing the auth token and retry once
-    if (result === 'unauthorized' && this.authTokenRefresher) {
-      const newToken = await this.authTokenRefresher();
-      if (newToken) {
-        this.writeAuthToken = newToken;
-        const retryResult = await this.storeBlobOnce(pubkey, data, hash, priorHash, signature, sequenceNumber);
-        if (retryResult === 'unauthorized') {
-          throw new Error('Failed to store blob: 401 Unauthorized after token refresh');
-        }
-        return retryResult;
-      }
-    }
-
-    if (result === 'unauthorized') {
-      throw new Error('Failed to store blob: 401 Unauthorized');
-    }
-
-    return result;
-  }
-
-  private async storeBlobOnce(
-    pubkey: string,
-    data: Uint8Array,
-    hash: string,
-    priorHash: string,
-    signature: string,
-    sequenceNumber: number
-  ): Promise<boolean | 'unauthorized'> {
     // The server now auto-generates IDs based on pubkey and sequence number
     // We don't send the ID in the URL anymore, just the pubkey
     const url = `${this.streamUrl}/${encodeURIComponent(pubkey)}`;
@@ -119,12 +161,7 @@ export class TributaryServer implements Server {
       'X-Tributary-Authorization': signature
     };
 
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-
-    const response = await fetch(url, {
+    const response = await this.authedFetch('store blob', url, {
       method: 'POST',
       headers,
       body: data as BodyInit
@@ -135,8 +172,6 @@ export class TributaryServer implements Server {
     } else if (response.status === 409) {
       // Conflict - blob already exists
       return false;
-    } else if (response.status === 401) {
-      return 'unauthorized';
     } else {
       const errorText = await response.text();
       throw new Error(`Failed to store blob: ${response.status} ${response.statusText} - ${errorText}`);
@@ -149,14 +184,7 @@ export class TributaryServer implements Server {
   ): Promise<BlobData | null> {
     const url = `${this.streamUrl}/${encodeURIComponent(pubkey)}/${encodeURIComponent(id)}`;
     
-    const headers: Record<string, string> = {};
-    
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-    
-    const response = await fetch(url, { headers });
+    const response = await this.authedFetch('retrieve blob', url);
     
     if (response.ok) {
       const blob = await response.json();
@@ -176,15 +204,8 @@ export class TributaryServer implements Server {
   ): Promise<BlobMetadata | null> {
     const url = `${this.streamUrl}/${encodeURIComponent(pubkey)}/latest`;
     
-    const headers: Record<string, string> = {};
-    
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-    
     try {
-      const response = await fetch(url, { headers });
+      const response = await this.authedFetch('retrieve latest blob metadata', url);
       
       if (response.ok) {
         const blob = await response.json();
@@ -227,15 +248,8 @@ export class TributaryServer implements Server {
       ? `${url}?${params.toString()}`
       : url;
     
-    const headers: Record<string, string> = {};
-    
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-    
     try {
-      const response = await fetch(urlString, { headers });
+      const response = await this.authedFetch('retrieve blob metadata', urlString);
       
       if (response.ok) {
         const result = await response.json();
@@ -257,13 +271,7 @@ export class TributaryServer implements Server {
 
   async getAccountConfig(): Promise<Array<{ key: string; value: string }>> {
     const url = `${this.streamUrl}/config`;
-    const headers: Record<string, string> = {};
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-
-    const response = await fetch(url, { headers });
+    const response = await this.authedFetch('get account config', url);
     if (!response.ok) {
       throw new Error(`Failed to get account config: ${response.status} ${response.statusText}`);
     }
@@ -277,12 +285,7 @@ export class TributaryServer implements Server {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-
-    const response = await fetch(url, {
+    const response = await this.authedFetch('set account config', url, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ key, value })
@@ -303,12 +306,7 @@ export class TributaryServer implements Server {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
     };
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-
-    const response = await fetch(url, {
+    const response = await this.authedFetch('delete account config', url, {
       method: 'DELETE',
       headers,
       body: JSON.stringify({ key })
@@ -347,15 +345,8 @@ export class TributaryServer implements Server {
       ? `${url}?${params.toString()}`
       : url;
     
-    const headers: Record<string, string> = {};
-    
-    const authHeader = this.getAuthHeader();
-    if (authHeader) {
-      headers['Authorization'] = authHeader;
-    }
-    
     try {
-      const response = await fetch(urlString, { headers });
+      const response = await this.authedFetch('retrieve blobs', urlString);
       
       if (!response.ok) {
         // Try to parse error as JSON
@@ -422,10 +413,8 @@ export class TributaryServer implements Server {
     // In a browser the Origin header is set automatically, but from Node.js
     // we need to set it explicitly so the server can identify the domain.
     if (params.domain) headers['Origin'] = params.domain;
-    const authHeader = this.getAuthHeader();
-    if (authHeader) headers['Authorization'] = authHeader;
 
-    const response = await fetch(url, {
+    const response = await this.authedFetch('init blob upload', url, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -450,10 +439,8 @@ export class TributaryServer implements Server {
       'Content-Type': 'application/octet-stream',
       'X-Merkle-Proof': JSON.stringify(proof),
     };
-    const authHeader = this.getAuthHeader();
-    if (authHeader) headers['Authorization'] = authHeader;
 
-    const response = await fetch(url, {
+    const response = await this.authedFetch('upload blob chunk', url, {
       method: 'PATCH',
       headers,
       body: data as BodyInit,
@@ -469,11 +456,7 @@ export class TributaryServer implements Server {
 
   async getBlobObjectMetadata(rootHash: string): Promise<ObjectBlobMetadata | null> {
     const url = this.getBlobUrl(`/${encodeURIComponent(rootHash)}`);
-    const headers: Record<string, string> = {};
-    const authHeader = this.getAuthHeader();
-    if (authHeader) headers['Authorization'] = authHeader;
-
-    const response = await fetch(url, { headers });
+    const response = await this.authedFetch('get blob metadata', url);
 
     if (response.status === 404) return null;
     if (!response.ok) {
@@ -492,11 +475,7 @@ export class TributaryServer implements Server {
 
   async downloadBlob(rootHash: string): Promise<Uint8Array | null> {
     const url = this.getBlobUrl(`/${encodeURIComponent(rootHash)}/data`);
-    const headers: Record<string, string> = {};
-    const authHeader = this.getAuthHeader();
-    if (authHeader) headers['Authorization'] = authHeader;
-
-    const response = await fetch(url, { headers });
+    const response = await this.authedFetch('download blob', url);
 
     if (response.status === 404) return null;
     if (!response.ok) {
