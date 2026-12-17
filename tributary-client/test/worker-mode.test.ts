@@ -31,6 +31,8 @@ const waitFor = async (check: () => boolean, what: string) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /** A server whose writes can be made to hang, to catch calls mid-flight. */
 class StallingServer extends FakeServer {
   stallWrites = false;
@@ -71,7 +73,7 @@ describe('worker mode', () => {
   let tabs: FakeTab[] = [];
   let opened = 0;
 
-  /** A browser origin with one account: tabs share a server and a database name. */
+  /** A browser origin with one account: tabs share a server, and a database name unless told otherwise. */
   function origin(
     server = new FakeServer(),
     options: ServeOptions<null> & { sync?: SyncTuning; authRefreshTimeoutMs?: number } = {},
@@ -83,8 +85,9 @@ describe('worker mode', () => {
     };
     return {
       server,
-      openTab(): FakeTab {
-        const tab = env.spawn({ name: 'db', config: null }, create, { companion: options.companion });
+      env,
+      openTab(name = 'db'): FakeTab {
+        const tab = env.spawn({ name, config: null }, create, { companion: options.companion });
         tabs.push(tab);
         return tab;
       },
@@ -564,6 +567,103 @@ describe('worker mode', () => {
       await waitFor(() => b.remote.leader!.self, 'tab b to become leader');
       expect(await b.remote.client.list()).toEqual([]);
     });
+
+    it('report what fails on the leader to a follower tab as a failure', async () => {
+      const server = new FakeServer();
+      const { openTab } = origin(server);
+      const a = openTab();
+      const b = openTab();
+      const key = newKey();
+      const streamA = await a.remote.client.addWriteKey('app', key.privateKey);
+      await streamA.exec('CREATE TABLE note (id int primary key)');
+      await streamA.exec('INSERT INTO note VALUES (1)');
+      const streamB = (await b.remote.client.get('app', key.id))!;
+      expect(b.remote.leader!.self).toBe(false);
+
+      // Each of these fails in the leader's host and has to reach tab b, over
+      // the bus, as that same failure.
+      await expect(streamB.exec('INSERT INTO note VALUES (1)')).rejects.toThrow('duplicate key');
+      await expect(streamB.query('SELECT * FROM missing')).rejects.toThrow('does not exist');
+      await expect(streamB.local().transaction(async (tx) => {
+        await tx.query('SELECT * FROM missing');
+      })).rejects.toThrow('does not exist');
+      await expect(b.remote.call('app.anything')).rejects.toThrow('unknown method');
+      expect(streamB.lastBlobIndex).toBe(2);
+      expect((await streamB.query('SELECT id FROM note')).rows).toEqual([{ id: 1 }]);
+
+      // …keeping its class.
+      const other = new TributaryClient({ server, db: new PGlite() });
+      const otherStream = await other.addWriteKey('app', key.privateKey);
+      await otherStream.sync(10);
+      await otherStream.exec('INSERT INTO note VALUES (2)');
+      await expect(streamB.exec('INSERT INTO note VALUES (3)')).rejects.toBeInstanceOf(SyncRequiredError);
+    });
+  });
+
+  describe('databases of different names in one origin', () => {
+    /** Two tabs on each of databases `a` and `b`, all with a leader. */
+    async function twoDatabases() {
+      const { openTab } = origin();
+      const [a1, a2, b1, b2] = ['a', 'a', 'b', 'b'].map((name) => openTab(name));
+      const all = [a1, a2, b1, b2];
+      await waitFor(() => all.every((t) => t.remote.leader !== null), 'every tab to find a leader');
+      await Promise.all(all.map((t) => t.remote.client.list()));
+      return { a1, a2, b1, b2 };
+    }
+
+    it('each elect their own leader and open their own storage', async () => {
+      const { a1, a2, b1, b2 } = await twoDatabases();
+
+      expect(opened).toBe(2);
+      expect([a1, a2, b1, b2].map((t) => t.remote.leader!.self)).toEqual([true, false, true, false]);
+      expect(a2.remote.leader!.id).toBe(a1.remote.leader!.id);
+      expect(b2.remote.leader!.id).toBe(b1.remote.leader!.id);
+    });
+
+    it('keep their data and their events apart, whichever tab writes', async () => {
+      const { a1, a2, b1, b2 } = await twoDatabases();
+      const keyA = newKey();
+      const keyB = newKey();
+      // Written through the followers, so every call crosses a bus.
+      const streamA = await a2.remote.client.addWriteKey('app', keyA.privateKey);
+      const streamB = await b2.remote.client.addWriteKey('app', keyB.privateKey);
+      await streamA.exec('CREATE TABLE only_a (id int)');
+      await streamB.exec('CREATE TABLE only_b (id int)');
+
+      for (const tab of [a1, a2]) expect(await tab.remote.client.list()).toEqual([keyA.id]);
+      for (const tab of [b1, b2]) expect(await tab.remote.client.list()).toEqual([keyB.id]);
+
+      const seen = new Map<FakeTab, unknown[]>();
+      for (const tab of [a1, a2, b1, b2]) {
+        seen.set(tab, []);
+        tab.remote.on('count', (p) => seen.get(tab)!.push(p));
+      }
+      await a2.remote.publish('count', 'a');
+      await b2.remote.publish('count', 'b');
+      await waitFor(() => [...seen.values()].every((s) => s.length > 0), 'events');
+      await pause(20);
+      expect([a1, a2, b1, b2].map((t) => seen.get(t))).toEqual([['a'], ['a'], ['b'], ['b']]);
+    });
+
+    it('talk on separate buses', async () => {
+      const { env, openTab } = origin();
+      const heardOnA: BusMessage[] = [];
+      const busA = env.openBus('a');
+      busA.addEventListener('message', (ev) => heardOnA.push(ev.data));
+
+      const b1 = openTab('b');
+      const b2 = openTab('b');
+      const stream = await b2.remote.client.addWriteKey('app', newKey().privateKey);
+      await stream.exec('CREATE TABLE note (id int)');
+      await b1.remote.publish('count', 1);
+      await pause(20);
+      expect(heardOnA).toEqual([]);
+
+      // The tap works: database a's own nodes are heard on it.
+      openTab('a');
+      await waitFor(() => heardOnA.length > 0, 'a node of database a to speak');
+      busA.close();
+    });
   });
 
   /** Another device writes `count` notes to a new stream on `server`. */
@@ -1022,7 +1122,6 @@ describe('worker mode', () => {
       }
       throw new Error(`timed out waiting for ${what}`);
     };
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     let dirs: string[] = [];
     let versioned: FakeTab[] = [];
